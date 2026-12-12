@@ -1,20 +1,25 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Geraeteupdate;
+# Updates der Geraete, LoxBerry-Teil (Spec 2026-10-06-geraete-updates, 4).
+#
+# AUSNAHME von der Plugin-Regel "nichts anfassen, was der Core verwaltet"
+# (Nutzervorgabe 2026-10-06, docs/projekt/client-erfahrungen.md): genau zwei
+# Handgriffe - die EIGENE Auto-Update-Stufe in der Plugin-Datenbank setzen und
+# plugininstall.pl fuer sich selbst starten. Der Core hat dafuer keine
+# Schnittstelle, eine Core-Aenderung ist nicht gewollt.
 use strict;
 use warnings;
 use File::Spec;
 use JSON::PP ();
 
+# Stufe nach dem Sollzustand: auto an -> 3 (Releases), aus -> 2 (nur melden).
+# Fehlt der Block (aelterer Server), bleibt die Stufe unberuehrt.
 sub soll_stufe {
     my ($desired) = @_;
     return undef if ref($desired) ne 'HASH' || ref($desired->{update}) ne 'HASH';
     return $desired->{update}{auto} ? 3 : 2;
 }
 
+# release.cfg des Plugins (Format wie der Core sie liest).
 sub release_cfg {
     my ($text) = @_;
     return undef if !defined $text || $text !~ /^\s*\[AUTOUPDATE\]/m;
@@ -24,6 +29,7 @@ sub release_cfg {
     return { version => $v, archiv => $a };
 }
 
+# Numerischer Vergleich X.Y.Z; Anhaenge (-beta) zaehlen nicht.
 sub vergleich {
     my ($x, $y) = @_;
     my @a = map { /^(\d+)/ ? $1 : 0 } split /\./, (defined $x ? $x : '');
@@ -35,6 +41,9 @@ sub vergleich {
     return 0;
 }
 
+# Setzt die eigene Stufe ueber LoxBerry::System::PluginDB - nur bei Abweichung
+# (jeder Schreibvorgang kostet die SD-Karte). Gespeichert als Text wie im Core.
+# _dbfile nur fuer Tests (Kopie der Datenbank). Liefert (geschrieben, alt, neu).
 sub stufe_setzen {
     my (%a) = @_;
     my $soll = "$a{soll}";
@@ -51,6 +60,8 @@ sub stufe_setzen {
     return (1, $alt, $soll);
 }
 
+# "Jetzt aktualisieren": ZIP der neueren Version in den eigenen Temp-Ordner
+# laden und den Start von plugininstall.pl an den Aufrufer geben (starter).
 sub update_starten {
     my (%a) = @_;
     require FM::Meldung;
@@ -59,6 +70,7 @@ sub update_starten {
     my ($st, $zip) = $a{holen}->($r->{archiv});
     return (0, FM::Meldung->new('job_update_archiv_http', defined $st ? $st : '-'))
         if !defined $st || $st != 200 || !defined $zip || $zip eq '';
+    # fester Name: das naechste Update ueberschreibt ihn (Laufzeitordner = RAM-Disk)
     my $datei = File::Spec->catfile($a{temp}, 'smartfleet-update.zip');
     open my $fh, '>:raw', $datei or return (0, FM::Meldung->new('job_update_archiv_ablage'));
     print {$fh} $zip;
@@ -67,6 +79,9 @@ sub update_starten {
     return (1, FM::Meldung->new('job_update_gestartet', $r->{version}));
 }
 
+# Eigener Eintrag des Plugins aus der Plugin-Datenbank (nur lesend):
+# md5, Version, Auto-Update-Stufe, RELEASECFG. Ordnername als Argument, im
+# Plugin $LoxBerry::System::lbpplugindir. undef ohne LoxBerry.
 sub eigene {
     my ($ordner) = @_;
     my $ok = eval { require LoxBerry::System; 1 };
@@ -84,6 +99,9 @@ sub eigene {
     };
 }
 
+# Verfuegbare Version laut release.cfg, hoechstens einmal am Tag abgerufen
+# (Spec 4.3). Der letzte bekannte Stand liegt im Laufzeitordner
+# (release_check.json, RAM-Disk) und bleibt, wenn ein Abruf scheitert.
 sub verfuegbar_pruefen {
     my ($rt, $now, $url, $holen) = @_;
     return undef if !defined $url || $url eq '';
@@ -106,4 +124,3 @@ sub verfuegbar_pruefen {
 }
 
 1;
-

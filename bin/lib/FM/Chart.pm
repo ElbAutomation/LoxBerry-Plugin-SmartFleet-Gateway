@@ -1,9 +1,13 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Chart;
+
+# Charts: Wertabruf und Einzelanforderungen. Reine Funktionen ohne eigenen
+# Netzwerkzugriff - der Abruf kommt als Coderef von aussen (fm_chart.pl), so
+# bleibt das Modul ohne LoxBerry und ohne Miniserver testbar.
+#
+# Ein Wert wird ueber Baustein-UUID plus Ausgangs-Kurzname adressiert und
+# ueber /jdev/sps/io/<uuid>/all gelesen. Die UUIDs aus "states" von
+# LoxAPP3.json taugen dafuer nicht: gemessen liefern sie bei Zaehlern und
+# Raumreglern 404.
 
 use strict;
 use warnings;
@@ -15,6 +19,7 @@ use File::Copy qw(move);
 use constant INTERVALL   => 300;
 use constant AUSFALL_MAX => 3;
 
+# "52.9%" -> (52.9, '%'). Kein Treffer bei Text oder Uhrzeit.
 sub zahl_mit_einheit {
     my ($s) = @_;
     return () if !defined $s || ref($s) ne '';
@@ -24,6 +29,8 @@ sub zahl_mit_einheit {
     return ($z + 0, $e);
 }
 
+# Strenge Zahl ohne Einheit: das Kriterium fuer benannte Ausgaenge, gemeinsam
+# genutzt von parse_all und der Elementpruefung.
 sub ist_zahl {
     my ($v) = @_;
     return 0 if !defined $v || ref($v) ne '';
@@ -32,6 +39,9 @@ sub ist_zahl {
 
 sub _nr { my ($k) = @_; return $k =~ /(\d+)\z/ ? $1 + 0 : 0; }
 
+# Antwort von /all auswerten. undef bei unlesbarer Antwort, sonst die
+# numerischen Ausgaenge. Ein einfacher Baustein (nur "value") liefert genau
+# einen Eintrag mit dem Namen "value".
 sub parse_all {
     my ($body) = @_;
     return undef if !defined $body;
@@ -53,6 +63,12 @@ sub parse_all {
     return defined $z ? [ [ 'value', $z, $e ] ] : [];
 }
 
+# Werte der gewaehlten Ausgaenge lesen: EIN Abruf je Baustein, nicht je Wert.
+# Kein Schlaf zwischen den Abrufen (Stats4Lox hat gemessen, dass eine Pause
+# den Lauf ueber sein Budget hebt); stattdessen ein Zeitbudget, ein Abbruch
+# nach AUSFALL_MAX Fehlern in Folge und ein Startindex, mit dem der naechste
+# Lauf dort weitermacht, wo dieser aufgehoert hat.
+# Rueckgabe: (\@werte, $nicht_lesbar, $vollstaendig, $naechster_start)
 sub werte_lesen {
     my ($auswahl, $abruf, %opt) = @_;
     my $deadline = $opt{deadline};
@@ -78,6 +94,11 @@ sub werte_lesen {
             next;
         }
         $consec = 0;
+        # parse_all liefert Tripel [Name, Wert, Einheit]. Die Einheit gibt es
+        # bauartbedingt nur beim Einzelwert-Baustein; bei benannten Ausgaengen
+        # ist sie immer leer (gemessen: 0 von 92). Deshalb wird e nur gesetzt,
+        # wenn wirklich eine da ist - ein leeres Feld an 4000 Werten je Sync
+        # waere reine Last.
         my %wert = map { $_->[0] => [ $_->[1], $_->[2] ] } @$aus;
         for my $o (@{ $je{$b} }) {
             if (exists $wert{$o}) {
@@ -92,6 +113,8 @@ sub werte_lesen {
     return (\@werte, $fehlt, $vollstaendig, $naechster);
 }
 
+# Faelligkeit wie FM::Collect::due: liegt der gespeicherte Zeitpunkt
+# unplausibel weit in der Zukunft, wurde die Uhr zurueckgestellt.
 sub due {
     my ($state, $now) = @_;
     my $next = $state->{chart_next};
@@ -100,6 +123,8 @@ sub due {
     return $next <= $now ? 1 : 0;
 }
 
+# Naechster Lauf: nach einem Erfolg in fuenf Minuten, nach einem Fehlschlag
+# schon in einer.
 sub naechster {
     my ($now, $ok) = @_;
     return $now + ($ok ? INTERVALL : 60);
@@ -119,6 +144,8 @@ sub auswahl_laden {
     return ref($d) eq 'ARRAY' ? $d : [];
 }
 
+# Schreibt nur bei Aenderung: das Konfigurationsverzeichnis liegt auf der
+# Speicherkarte, und die Antwort des Servers trifft jede Minute ein.
 sub auswahl_speichern {
     my ($dir, $liste) = @_;
     return 0 if ref($liste) ne 'ARRAY';
@@ -159,6 +186,9 @@ sub anforderungen_laden {
     return ref($d) eq 'ARRAY' ? $d : [];
 }
 
+# Die Liste kommt vom Server und aendert sich jede Minute, liegt deshalb im
+# Laufzeitverzeichnis (RAM-Disk), nicht auf der Speicherkarte. Ungueltige
+# Eintraege werden verworfen; geschrieben wird nur bei Aenderung.
 sub anforderungen_speichern {
     my ($rt, $liste) = @_;
     return 0 if ref($liste) ne 'ARRAY';
@@ -185,6 +215,12 @@ sub anforderungen_speichern {
     return 1;
 }
 
+# Liest die angeforderten Ausgaenge EINES Miniservers: ein Abruf je Baustein.
+# Rueckgabe (\@antworten, \@rest). Ein nicht gelesener Ausgang (Baustein nicht
+# erreichbar, Ausgang nicht in der Antwort oder ungueltige Baustein-Kennung)
+# wird mit v => undef beantwortet, damit der Server ihn als "nicht lesbar"
+# merkt und nicht erneut anfordert. Bei abgelaufener deadline bleiben die
+# Eintraege im Rest und werden im naechsten Lauf erneut versucht.
 sub anforderungen_lesen {
     my ($liste, $abruf, %opt) = @_;
     my $deadline = $opt{deadline};
@@ -215,6 +251,7 @@ sub anforderungen_lesen {
     return (\@cr, \@rest);
 }
 
+# { msno => [ {b,o}, ... ] } aus der Auswahlliste.
 sub gruppen_der_auswahl {
     my ($liste) = @_;
     my %g;
@@ -223,4 +260,3 @@ sub gruppen_der_auswahl {
 }
 
 1;
-

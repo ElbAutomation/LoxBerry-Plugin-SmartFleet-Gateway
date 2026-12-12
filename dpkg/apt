@@ -1,17 +1,66 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
+# Debian-Pakete, die plugininstall.pl vor der Installation nachzieht.
+#
+# Ein Paket je Zeile. Der Core ruft apt_update('update') und danach
+# apt_install() darauf auf.
+#
+# Warum ein Paket und kein Eigenbau: Wo Kryptografie oder eine
+# Sicherheitspruefung im Spiel ist, ist ein gepflegtes Paket der eigenen
+# Umsetzung vorzuziehen. Eine Luecke in einem verbreiteten Paket findet und
+# meldet jemand - eine Luecke in unserer eigenen Passwortpruefung findet
+# niemand.
+#
+# Warum GENAU dieses Paket, gemessen am 2026-08-29 auf der Testmaschine:
+# libpwquality war die naheliegende Wahl und haette an dieser Stelle versagt.
+# pwscore misst Laenge und Zeichenvielfalt, nicht Erratbarkeit - es gab
+# "Loxberry2026!" die volle Punktzahl von 100 (bei einem Produkt, das auf
+# LoxBerry laeuft, der erste Rateversuch) und erkannte die Wiederholung in
+# "Sommer2026!Sommer2026!" nicht. zxcvbn sagt dazu 30 Bit. Die Schwelle liegt
+# bei 45 Bit. "Gepflegt" ersetzt kein Nachmessen.
+#
+# Gebraucht fuer das Tunnel-Passwort (Spec 4.3, FM::TunnelPw). Fehlt die
+# Bibliothek, wird ABGELEHNT statt durchgewunken: An ihr haengt eine von drei
+# Bedingungen, die einen Angreifer aufhalten.
 libdata-password-zxcvbn-perl
 
+# AES-256 fuer die Backups im Datenstrom (FM::Backup::Strom7z, Spec
+# 2026-10-08-plugin-backup-datenstrom): Das Plugin schreibt das 7z-Archiv
+# selbst, Stueck fuer Stueck, ohne Zwischendatei auf der SD-Karte. Der
+# Perl-Kern hat kein AES, Net::SSLeay keine EVP-Verschluesselung, und die
+# openssl-Kommandozeile nimmt den Schluessel nur als Argument - sichtbar in
+# der Prozessliste. CryptX ist die gepflegte Bindung an libtomcrypt. Fehlt
+# es, wird NICHT unverschluesselt gesichert, sondern gar nicht.
 libcryptx-perl
 
+# LZMA2 fuer dieselben Backups (FM::Backup::Strom7z): liblzma, wie es die
+# 7z-Kommandozeile vorher benutzte. Deflate aus dem Perl-Kern reichte nicht -
+# gemessen 2026-10-08, Miniserver mit Statistiken und Logs: Deflate 74 MB,
+# ueber der Grenze des Servers (64 MB), LZMA2 46 MB.
 libcompress-raw-lzma-perl
 
+# Zum Entpacken: Eigenbackup einspielen (FM::Restore) und die
+# Programmdatei eines Miniservers (FM::Loxplan::entpacke). Gepackt wird seit
+# dem Datenstrom nicht mehr mit 7z. Paketname auf der Testmaschine geprueft:
+# "7zip" (das Upstream-Paket, liefert /usr/bin/7z), nicht das aeltere
+# "p7zip-full".
 7zip
 
+# libsodium fuer die Backups mit dem Passwort Tresor (Spec 2026-10-21-
+# backup-tresor): Das PHP von LoxBerry 4 (php7.4 aus sury) hat Sodium fest
+# eingebaut und haengt an diesem Debian-Paket, ein eigenes php7.4-sodium
+# gibt es nicht (geprueft 2026-10-21 auf der Testmaschine: Sodium 1.0.18,
+# XChaCha20-Poly1305, X25519, openssl mit aes-256-ctr). Der Eintrag stellt
+# sicher, dass die Bibliothek da ist und Debian ihre Sicherheitsupdates
+# liefert. Perl kann XChaCha20 nicht (CryptX 0.085, gemessen), deshalb
+# verschluesselt ein PHP-Helfer, nicht Perl.
 libsodium23
 
+# Fuer den Geraetebaum (miniserver.php, Reiter Uebersicht - Tabelle
+# "Geraetestatus") - FM::Miniserver::devicetree() parst /data/status. Kein
+# XML-Kernmodul in Perl vorhanden; libxml-libxml-perl ist die gepflegte
+# Bindung an libxml2, robust bei mehreren gleichnamigen verschachtelten
+# Elementen (mehrere <Extension> auf einer Ebene) - anders als das aeltere,
+# unter Debian ebenfalls verfuegbare XML::Simple, das genau das kollabieren
+# kann. Weich geladen (siehe devicetree()): fehlt das Paket, wird der
+# Geraetebaum uebersprungen statt den Sammellauf sterben zu lassen.
 libxml-libxml-perl
 

@@ -1,18 +1,22 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Backup::Fehlliste;
+# Nicht gesicherte Dateien eines Backup-Laufs: Meldung mit den ersten zwei
+# Dateien und Grund, Detail mit allen. Gegenstueck der Firmware
+# (fm_core/fm_bkfehl.c), dieselben Regeln und dieselben Grund-Codes; Faelle in
+# tests/perl/t_108_backup_fehlliste.t und tests/esp32/t_bkfehl.c.
+#
+# Ein Eintrag ist { pfad => '/prog/x', status => <HTTP-Status> } - status 0
+# heisst keine Antwort (HTTP::Tiny meldet dann 599).
 use strict;
 use warnings;
 use utf8;
 use FM::Meldung;
 
-use constant TEXT_MAX   => 170;
-use constant DETAIL_MAX => 1500;
+use constant TEXT_MAX   => 170;    # Zeichen; msg am Server VARCHAR(190)
+use constant DETAIL_MAX => 1500;   # Zeichen; der Server nimmt 2000
 my @STUFEN = (48, 36, 24, 20);
 
+# Pfad ueber $max Zeichen: Anfang, "…", Ende; der Dateiname bleibt ganz,
+# solange vorn noch 5 Zeichen bleiben.
 sub kurz {
     my ($p, $max) = @_;
     $p //= '';
@@ -47,6 +51,7 @@ sub _bauen {
     return FM::Meldung->new('backup_unvollstaendig_2_mehr', $wer, $fehlend, $gesamt, @d1, @d2, $fehlend - 2);
 }
 
+# meldung($wer, \@eintraege, $fehlend, $gesamt) -> FM::Meldung
 sub meldung {
     my ($wer, $l, $fehlend, $gesamt) = @_;
     $l ||= [];
@@ -54,6 +59,7 @@ sub meldung {
     my $m;
     for my $max (@STUFEN) {
         $m = _bauen($wer, $l, $fehlend, $gesamt, $max);
+        # Grenze ohne den Namen davor, wie in der Firmware ohne "Miniserver <n>: "
         my $text = "$m";
         $text =~ s/\A\Q$wer\E: //;
         last if length($text) <= TEXT_MAX;
@@ -61,6 +67,7 @@ sub meldung {
     return $m;
 }
 
+# detail(\@eintraege, $fehlend) -> Text, eine Zeile je Datei "pfad (grund)"
 sub detail {
     my ($l, $fehlend) = @_;
     $l ||= [];
@@ -76,4 +83,3 @@ sub detail {
 }
 
 1;
-

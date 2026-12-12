@@ -1,9 +1,16 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Keys;
+
+# Ed25519 ueber die openssl-CLI.
+#
+# Kein CPAN-Modul: Crypt::Ed25519 steckt in keiner Debian-Standardinstallation,
+# und dieses Plugin soll ohne Fremdabhaengigkeiten auskommen. openssl ist auf
+# jedem LoxBerry da. Ein Prozessaufruf je Signatur ist bei einem Minutentakt
+# bedeutungslos.
+#
+# OpenSSL 3.0 ist Pflicht: erst dort kennt "pkeyutl" die Option -rawin, die
+# Ed25519 ueber eine Nachricht beliebiger Laenge rechnet. Unter 1.1.1 verhaelt
+# sich derselbe Aufruf anders - lieber sauber abbrechen als still falsch
+# signieren.
 
 use strict;
 use warnings;
@@ -11,6 +18,12 @@ use File::Temp;
 use File::Spec;
 use MIME::Base64 qw(encode_base64);
 
+# SubjectPublicKeyInfo-Kopf fuer Ed25519, konstant:
+#   30 2a               SEQUENCE (42 Byte)
+#     30 05             SEQUENCE (5 Byte)
+#       06 03 2b 65 70  OID 1.3.101.112 = Ed25519
+#     03 21 00          BIT STRING (33 Byte, 0 ungenutzte Bits)
+#       <32 Byte Schluessel>
 use constant SPKI_PREFIX => pack('H*', '302a300506032b6570032100');
 
 my $_openssl_checked = 0;
@@ -44,6 +57,7 @@ sub _spew {
 }
 
 sub _run {
+    # Listenform statt Shell-String: keine Quoting-Luecke, kein Wortsplitting.
     my (@cmd) = @_;
     return system(@cmd) == 0 ? 1 : 0;
 }
@@ -63,12 +77,14 @@ sub public_raw {
     require_openssl3();
     my $tmp = File::Temp->new(SUFFIX => '.der');
     my $der = $tmp->filename;
-    close $tmp;
+    close $tmp;  # Handle schliessen, Objekt bleibt am Leben
     _run('openssl', 'pkey', '-in', $keyfile, '-pubout', '-outform', 'DER', '-out', $der)
         or die "FM::Keys: Pubkey konnte nicht abgeleitet werden\n";
     my $bytes = _slurp($der);
     die "FM::Keys: unerwartete DER-Laenge " . length($bytes) . " (erwartet 44)\n" if length($bytes) != 44;
+    # Die letzten 32 Byte des SPKI sind der rohe Schluessel.
     return substr($bytes, -32);
+    # $tmp wird zerstört und räumt auf, wenn die Funktion endet oder die() den Stapel abräumt
 }
 
 sub raw_to_pem {
@@ -84,10 +100,10 @@ sub sign {
     require_openssl3();
     my $mtmp = File::Temp->new();
     my $mfile = $mtmp->filename;
-    close $mtmp;
+    close $mtmp;  # Handle schliessen, Objekt bleibt am Leben
     my $stmp = File::Temp->new();
     my $sfile = $stmp->filename;
-    close $stmp;
+    close $stmp;  # Handle schliessen, Objekt bleibt am Leben
     _spew($mfile, $message);
     _run('openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', $keyfile,
          '-in', $mfile, '-out', $sfile)
@@ -95,6 +111,7 @@ sub sign {
     my $sig = _slurp($sfile);
     die "FM::Keys: Signatur hat " . length($sig) . " statt 64 Byte\n" if length($sig) != 64;
     return $sig;
+    # $mtmp und $stmp werden zerstört und räumen auf, wenn die Funktion endet oder die() den Stapel abräumt
 }
 
 sub verify_raw {
@@ -104,23 +121,25 @@ sub verify_raw {
     require_openssl3();
     my $ptmp = File::Temp->new(SUFFIX => '.pem');
     my $pfile = $ptmp->filename;
-    close $ptmp;
+    close $ptmp;  # Handle schliessen, Objekt bleibt am Leben
     my $mtmp = File::Temp->new();
     my $mfile = $mtmp->filename;
-    close $mtmp;
+    close $mtmp;  # Handle schliessen, Objekt bleibt am Leben
     my $stmp = File::Temp->new();
     my $sfile = $stmp->filename;
-    close $stmp;
+    close $stmp;  # Handle schliessen, Objekt bleibt am Leben
     _spew($pfile, raw_to_pem($pub32));
     _spew($mfile, $message);
     _spew($sfile, $sig64);
+    # stderr unterdruecken: eine abgelehnte Signatur ist hier ein normaler
+    # Fall, kein Fehler, und openssl schreibt dabei eine Meldung.
     open my $olderr, '>&', \*STDERR or die "FM::Keys: STDERR nicht sicherbar\n";
     open STDERR, '>', File::Spec->devnull or die "FM::Keys: devnull nicht offen\n";
     my $ok = _run('openssl', 'pkeyutl', '-verify', '-rawin', '-pubin',
                   '-inkey', $pfile, '-in', $mfile, '-sigfile', $sfile);
     open STDERR, '>&', $olderr or die "FM::Keys: STDERR nicht zurueckgesetzt\n";
     return $ok ? 1 : 0;
+    # $ptmp, $mtmp, $stmp werden zerstört und räumen auf, wenn die Funktion endet oder die() den Stapel abräumt
 }
 
 1;
-

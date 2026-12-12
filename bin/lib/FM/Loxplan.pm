@@ -1,9 +1,14 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Loxplan;
+
+# Das Loxone-Config-Projekt aus dem Miniserver extrahieren.
+#
+# /prog/sps_<zeitstempel>.zip (oder direkt .loxcc) enthaelt entweder eine
+# fertige sps0.Loxone-Datei oder eine komprimierte sps0.LoxCC-Datei. LoxCC
+# ist ein von Loxone selbst erfundenes Containerformat (Magic 0xaabbccee,
+# ein einfacher LZ77-artiger Entpacker) - Quelle: Sarnaus Reverse-Engineering
+# (github.com/sarnau/Inside-The-Loxone-Miniserver). Stats4Lox setzt denselben
+# Algorithmus bereits unabhaengig als unpack_loxcc.pl ein - diese Datei ist
+# ein eigener, reiner Perl-Port desselben Verfahrens.
 
 use strict;
 use warnings;
@@ -13,8 +18,16 @@ use FM::Backup::Pack;
 
 use constant MAGIC => 0xaabbccee;
 
+# Loxones eigene Epoche fuer DateS im .Loxone-Kopf: Sekunden seit
+# 2009-01-01 00:00:00 UTC. Gemessen und gegengeprueft an zwei echten
+# Werten (2026-09-12): DateS="558454110" + diese Konstante ergibt exakt
+# den UTC-Zeitpunkt, der zusammen mit Timezone="Europe/Berlin" (+2h im
+# September) das textuelle Date="2026-09-12 16:08:30" ergibt.
 use constant LOXONE_EPOCH => 1230768000;
 
+# Entpackt einen LoxCC-Container. Liefert (1, undef) bei Erfolg,
+# (0, $fehlermeldung) sonst - ein beschaedigter Container ist ein
+# erwartbarer Fehlerfall, kein Programmierfehler, deshalb kein die().
 sub unpack_loxcc {
     my ($quelldatei, $zieldatei) = @_;
 
@@ -38,6 +51,9 @@ sub unpack_loxcc {
         my $byte = ord(substr($data, $index, 1));
         $index++;
 
+        # Obere vier Bit: Anzahl der Literalbytes. Eine 15 heisst "mehr
+        # folgen" - jedes weitere Byte zaehlt dazu, bis eines ungleich 0xff
+        # ist.
         my $copyBytes = $byte >> 4;
         $byte &= 0xf;
         if ($copyBytes == 15) {
@@ -55,6 +71,10 @@ sub unpack_loxcc {
         }
         last if $index >= $len;
 
+        # Rueckreferenz: bytesBack ist der Abstand vom Ende des bisherigen
+        # Ergebnisses, bytesBackCopied die Anzahl zu kopierender Bytes -
+        # mindestens 4 plus die untere Haelfte des Kopfbytes, mit derselben
+        # Escape-Regel wie oben bei einer 15.
         my $bytesBack = unpack('v', substr($data, $index, 2));
         $index += 2;
 
@@ -69,6 +89,8 @@ sub unpack_loxcc {
             }
         }
 
+        # Der referenzierte Bereich kann sich mit dem ueberlappen, was gerade
+        # erst entsteht - deshalb byteweise, nicht als ein einziger substr().
         while ($bytesBackCopied > 0) {
             if (-$bytesBack + 1 == 0) {
                 $result .= substr($result, -$bytesBack);
@@ -91,6 +113,11 @@ sub unpack_loxcc {
     return (1, undef);
 }
 
+# Waehlt aus einer fslist-Antwort (FM::Backup::Fetch::parse_list()) die
+# neueste Programmdatei. "sps_old*" sind Loxone Configs eigene
+# Sicherungskopien der VORHERIGEN Version, keine Kandidaten. Absteigend nach
+# Namen sortiert gewinnt die neueste, weil der Dateiname den Zeitstempel
+# traegt (sps_<seriennummer>_<zeitstempel>.<ext>).
 sub waehle_projektdatei {
     my ($dateien) = @_;
     return undef if ref($dateien) ne 'ARRAY';
@@ -108,12 +135,18 @@ sub waehle_projektdatei {
     return $sortiert[0]{name};
 }
 
+# Hat sich der LoxAPPversion3-Wert gegenueber dem zuletzt bekannten
+# geaendert? Ein fehlender bekannter Wert (frisch gekoppelter Standort, oder
+# der letzte Versuch scheiterte) gilt immer als Aenderung.
 sub app_version_geaendert {
     my ($bekannt, $neu) = @_;
     return 1 if !defined $bekannt || $bekannt eq '';
     return (!defined $neu || $bekannt ne $neu) ? 1 : 0;
 }
 
+# Entpackt eine vom Miniserver geladene Programmdatei (ZIP oder bare
+# .loxcc) zu einer fertigen programm.Loxone in $arbeitsverzeichnis. Liefert
+# (1, $pfad) bei Erfolg, (0, $fehlermeldung) sonst.
 sub entpacke {
     my ($rohdatei, $arbeitsverzeichnis) = @_;
     my $ziel = File::Spec->catfile($arbeitsverzeichnis, 'programm.Loxone');
@@ -140,6 +173,8 @@ sub entpacke {
 
     my $roh_loxone = File::Spec->catfile($entpackt, 'sps0.Loxone');
     if (-f $roh_loxone) {
+        # Verschieben statt kopieren: das Arbeitsverzeichnis liegt im RAM,
+        # eine Kopie verdoppelte dort eine bis zu 64 MB grosse Datei.
         require File::Copy;
         return (0, "konnte $roh_loxone nicht uebernehmen")
             if !File::Copy::move($roh_loxone, $ziel);
@@ -155,6 +190,26 @@ sub entpacke {
     return (0, 'weder sps0.Loxone noch sps0.LoxCC im Archiv gefunden');
 }
 
+# Liest ein paar Zusatzangaben aus dem Kopf der fertigen .Loxone-Datei -
+# Nutzerwunsch 2026-09-12: Firmware-Kompatibilitaet (ConfigVersion),
+# Ersteller/Kunde (Creator/Cust) im Projekt-Reiter anzeigen, sowie der
+# echte Zeitpunkt der Programmversion (DateS) fuer aktualisiert_at. Kein
+# vollstaendiger XML-Parser fuer eine mehrere MB grosse Datei: das
+# <C Type="Document" ...>-Element steht immer ganz am Dateianfang, ein
+# Praefix von 8 KB reicht mit deutlichem Puffer.
+#
+# DateS statt des textuellen Date+Timezone: DateS ist bereits ein
+# absoluter UTC-Zeitstempel (Loxone-Epoche, siehe LOXONE_EPOCH), Date ist
+# nur dessen lokale Wiedergabe in der ebenfalls im Kopf stehenden
+# Timezone. Am echten Geraet nachgewiesen (2026-09-12, zwei
+# Reboot-/Aenderungstests): LoxAPPversion3 aendert sich auch bei rein
+# App-seitigen Aenderungen OHNE neue Projektversion, taugt also nicht
+# als Datumsquelle - DateS aendert sich nur bei einer echten neuen
+# Speicherung/Uebertragung des Projekts.
+#
+# Liefert immer einen Hashref, auch bei einem Fehlschlag (leer) - ein
+# unlesbares oder unerwartet geformtes Element darf die Programmsicherung
+# nicht scheitern lassen, diese Angaben sind eine Zugabe, kein Pflichtfeld.
 sub metadaten {
     my ($pfad) = @_;
     my %leer = (config_version => undef, creator => undef, cust => undef, config_ts => undef);
@@ -185,12 +240,23 @@ sub metadaten {
     };
 }
 
+# ConfigVersion steht im Kopf als Ziffernblock ohne Trenner (am echten
+# Geraet gemessen: "17010703" fuer Firmware 17.1.7.3) - vier Teile zu je
+# zwei Ziffern, fuehrende Null je Teil weg. Nutzerwunsch 2026-09-12: in
+# Punktnotation anzeigen, wie es auch fm_miniserver.firmware schon tut.
+# Nur bei genau diesem erwarteten Format (acht Ziffern) umgewandelt - ein
+# unerwarteter Wert wird unveraendert durchgereicht, damit eine kuenftige
+# oder aeltere Firmware mit einem anderen Format nicht verstuemmelt wird.
 sub _firmware_formatieren {
     my ($s) = @_;
     return $s if !defined $s || $s !~ /\A\d{8}\z/;
     return join('.', map { $_ + 0 } $s =~ /(\d{2})/g);
 }
 
+# Die fuenf eingebauten XML-Entitaeten aufloesen - die Attributwerte kommen
+# roh aus der Datei, ohne einen echten Parser dazwischen. &amp; zuletzt,
+# sonst wuerde ein bereits aufgeloestes &lt; aus einem &amp;lt; erneut
+# zerlegt.
 sub _xml_entdekodieren {
     my ($s) = @_;
     return $s if !defined $s || $s eq '';
@@ -204,6 +270,14 @@ sub _xml_entdekodieren {
 
 use constant PROJEKT_NEU_MAX_ALTER => 3600;
 
+# Auftrag projekt_neu: Entscheidung, welche Miniserver ein erzwungener Abruf
+# trifft. $mtime ist die Aenderungszeit des Markers (undef = kein Marker),
+# $cfg_ok ob Standort und Server bekannt sind (sonst laesst sich nichts
+# hochladen), $msnos die lokalen Miniserver, $erledigt { msno => Marker-mtime
+# des zuletzt erfolgreich erzwungenen Abrufs }. Rueckgabe: ({ msno => 1 } der
+# zu erzwingenden, $verwerfen). Ein Miniserver, der schon zu diesem Marker
+# erfolgreich war, wird nicht noch einmal geholt - ein ausgefallener haelt die
+# anderen so nicht auf.
 sub projekt_neu_plan {
     my ($mtime, $now, $cfg_ok, $msnos, $erledigt) = @_;
     return ({}, 0) if !defined $mtime;
@@ -216,6 +290,7 @@ sub projekt_neu_plan {
     return (\%ez, 0);
 }
 
+# Ist der Marker erledigt (alle lokalen Miniserver zu seinem Stand erfolgreich)?
 sub projekt_neu_erledigt {
     my ($mtime, $msnos, $erledigt) = @_;
     return 0 if !defined $mtime;
@@ -227,4 +302,3 @@ sub projekt_neu_erledigt {
 }
 
 1;
-

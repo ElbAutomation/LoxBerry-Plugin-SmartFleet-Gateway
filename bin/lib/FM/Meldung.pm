@@ -1,9 +1,18 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Meldung;
+# Meldung mit Code und Werten (Server: FM\Meldungstext).
+#
+# Der Server zeigt eine Meldung oder Auftragsrueckmeldung in der Sprache des
+# Betrachters, wenn sie einen Code traegt: lang/<sprache>.ini, Schluessel
+# "meldung.<code>", Platzhalter {1}, {2} ... in der Reihenfolge der Werte.
+# Ein Wert ist eine Zahl, ein Text (Name, Pfad, technische Angabe) oder
+# selbst wieder ein FM::Meldung - etwa der Grund eines Fehlschlags.
+#
+# Als Text (Interpolation, eq, Log) ist ein FM::Meldung der deutsche Satz
+# aus %TEXT - derselbe, der als msg an den Server geht und dort Rueckfall
+# und Schluessel der Meldung ist. Deshalb laufen alle Stellen, die bisher
+# einen Text weiterreichten, unveraendert weiter. tests/perl/t_105 prueft,
+# dass jeder Code hier wortgleich in server/lang/de.ini steht und in
+# en.ini uebersetzt ist.
 use strict;
 use warnings;
 use utf8;
@@ -12,11 +21,13 @@ use overload '""' => \&text, 'eq' => sub { "$_[0]" eq "$_[1]" }, 'ne' => sub { "
     'bool' => sub { 1 }, fallback => 1;
 
 our %TEXT = (
+    # Rahmen
     ms                              => 'Miniserver {1}: {2}',
     kennung                         => '{1}: {2}',
     wer_ms                          => 'Miniserver {1}',
     wer_plugin                      => 'Plugin',
 
+    # Backup
     backup_pakete_fehlen            => 'Paket libcryptx-perl oder libcompress-raw-lzma-perl fehlt - es wird NICHT unverschlüsselt gesichert',
     backup_fehlgeschlagen           => '{1}: Backup fehlgeschlagen - {2}',
     backup_erfolgreich              => '{1}: Backup erfolgreich hochgeladen',
@@ -31,6 +42,7 @@ our %TEXT = (
     nicht_hochgeladen               => '{1}: nicht hochgeladen - {2}',
     nicht_hochgeladen_abwaehlen     => '{1}: nicht hochgeladen - {2} (in den Einstellungen des Plugins abwählen)',
 
+    # Gruende
     grund_anderes_gateway           => 'der Miniserver wird von einem anderen Gateway übertragen',
     grund_speicher_voll             => 'Speicherplatz des Standorts erschöpft',
     grund_speicher_voll_stueck      => 'Speicherplatz des Standorts erschöpft (nach Stück {1})',
@@ -53,22 +65,27 @@ our %TEXT = (
     grund_stueck_nicht_lesbar       => 'Stück {1} nicht lesbar',
     grund_version_unbekannt         => 'Server kennt die zwischengespeicherte Version nicht mehr - eine echte Datei wird gebraucht',
 
+    # Projektdatei
     projekt_verzeichnis             => 'Programmverzeichnis nicht auflistbar',
     projekt_kein_stand              => 'kein Programmstand gefunden',
     projekt_zu_gross                => 'Programmdatei zu groß ({1} MB, Grenze {2} MB)',
     projekt_uebertragung            => 'Übertragung fehlgeschlagen - {1}',
     projekt_aktualisiert            => 'Programm aktualisiert',
 
+    # Charts
     chart_nicht_lesbar              => '{1} Chart-Werte nicht lesbar',
     chart_zeitbudget                => 'Zeitbudget erreicht, Chart-Werte unvollständig',
 
+    # Healthcheck
     healthcheck_nicht_verfuegbar    => 'LoxBerry-Healthcheck nicht verfügbar',
     healthcheck_nicht_gestartet     => 'LoxBerry-Healthcheck ließ sich nicht starten',
     healthcheck_fehlgeschlagen      => 'LoxBerry-Healthcheck fehlgeschlagen (Exitcode {1})',
 
+    # Tresor
     tresor_abgelehnt                => 'Der Tresorschlüssel des Servers wurde abgelehnt.',
     tresor_pin_defekt               => 'Die lokale Tresor-Pinndatei ist unlesbar - es wird nichts gesendet.',
 
+    # Auftragsrueckmeldungen
     job_pong                        => 'Antwort erhalten',
     job_backup_gesichert            => 'Backup erstellt',
     job_backup_fehler               => 'Backup-Lauf mit Fehler beendet ({1})',
@@ -93,6 +110,8 @@ our %TEXT = (
     job_ausnahme                    => 'Ausnahme: {1}',
 );
 
+# FM::Meldung->new($code, @werte). Ein unbekannter Code stirbt - das ist
+# ein Programmierfehler, den t_105 und jeder Testlauf sofort zeigen.
 sub new {
     my ($cls, $code, @args) = @_;
     die "FM::Meldung: unbekannter Code '$code'\n" if !defined $code || !exists $TEXT{$code};
@@ -103,6 +122,8 @@ sub code { return $_[0]{code}; }
 
 sub ist { my ($v) = @_; return blessed($v) && $v->isa(__PACKAGE__) ? 1 : 0; }
 
+# Deutscher Text. Kommazahlen mit Komma, wie der Server sie auf Deutsch
+# zeigt.
 sub text {
     my ($self) = @_;
     my $t = $TEXT{ $self->{code} };
@@ -120,6 +141,11 @@ sub _wert {
     return $s;
 }
 
+# Werte fuer den Server: Texte unveraendert, verschachtelte Meldungen als
+# {code, args}. Zahlen ausdruecklich als Zahl - JSON::PP schreibt einen
+# Skalar, der einmal als Text benutzt wurde (text() oben), sonst in
+# Anfuehrungszeichen, und der Server formatiert nur echte Kommazahlen
+# in der Sprache des Betrachters.
 sub args_json {
     my ($self) = @_;
     return [ map {
@@ -139,4 +165,3 @@ sub json {
 }
 
 1;
-

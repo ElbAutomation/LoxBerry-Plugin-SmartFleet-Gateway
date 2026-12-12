@@ -1,9 +1,35 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Events;
+
+# Die Ablage fuer Meldungen des Agenten an den Partner.
+#
+# Ein Agent laeuft unbeaufsichtigt auf einer fremden Anlage. Was dort
+# schiefgeht, muss beim Partner ankommen - ein stillschweigend uebergangener
+# Fehler ist die teuerste Sorte Fehler in diesem System.
+#
+# Aufbau wie FM::Spool: eine Datei, eine JSON-Zeile je Meldung, Sperre ueber
+# den ganzen Vorgang, Versatz entsteht beim Lesen statt nachgerechnet zu
+# werden, gekuerzt wird erst nach bestaetigter Uebertragung. Diese drei
+# Lehren sind dort teuer erkauft und werden hier UEBERNOMMEN, nicht neu
+# gelernt:
+#
+# 1. Die Sperre gilt ueber den ganzen Vorgang - Anhaengen UND das eventuelle
+#    Kuerzen danach. Endet sie vorher, geraet ein Leser an eine halb
+#    geschriebene Datei.
+# 2. Der Versatz entsteht beim Lesen, er wird nicht aus den dekodierten
+#    Datensaetzen zurueckgerechnet - eine kaputte Zeile zaehlt zum Versatz
+#    mit, sonst bliebe sie fuer immer liegen.
+# 3. Gekuerzt wird erst nach bestaetigter Uebertragung, nie vorher.
+#
+# Der Unterschied zu FM::Spool ist die DROSSELUNG: Ein Agent, der im
+# Minutentakt dieselbe Meldung schickt, erzeugt 1440 Zeilen am Tag - der
+# Partner sieht eine unbrauchbare Liste und schaltet die Meldungen ab, und
+# dann ist der ganze Kanal wertlos. Gleiche sev/src/msg/msno innerhalb der
+# letzten Stunde erhoehen deshalb nur den Zaehler n; ts bleibt auf dem
+# ERSTEN Auftreten stehen.
+#
+# Und die Regel, die ueber allem steht: add() darf niemals sterben. Der
+# Aufrufer meldet gerade einen Fehler; stirbt das Melden, verliert er den
+# urspruenglichen Fehler dazu. Alles in eval, Rueckgabe 0 bei Misserfolg.
 
 use strict;
 use warnings;
@@ -22,6 +48,9 @@ my %VALID_SEV = map { $_ => 1 } qw(error warn info debug);
 
 sub _file { my ($dir) = @_; return File::Spec->catfile($dir, 'events.jsonl'); }
 
+# Eigene Sperrdatei neben der Ablage, wie bei FM::Spool - eine Sperre auf dem
+# Handle der eigentlichen Datei wuerde beim atomaren Ersetzen per rename ins
+# Leere zeigen.
 sub _lockfile { my ($dir) = @_; return File::Spec->catfile($dir, 'events.lock'); }
 
 sub _lock {
@@ -33,6 +62,8 @@ sub _lock {
     return $fh;
 }
 
+# Schreibt ueber eine temporaere Datei und benennt sie um - wie
+# FM::Spool::_write_atomic. Raeumt im Fehlerfall auf, bevor sie stirbt.
 sub _write_atomic {
     my ($f, $content) = @_;
     my $tmp = "$f.new.$$";
@@ -56,6 +87,9 @@ sub _write_atomic {
     return;
 }
 
+# Liest alle vollstaendigen Zeilen roh ein (ohne Sperre - der Aufrufer haelt
+# sie bereits). Gibt die Rohzeilen zurueck, damit add() beim Drosseln die
+# unveraenderten anderen Zeilen wieder ausschreiben kann.
 sub _read_raw_locked {
     my ($f) = @_;
     return [] if !-e $f;
@@ -71,6 +105,18 @@ sub _read_raw_locked {
     return \@lines;
 }
 
+# add($dir, $sev, $src, $msg, %opt) -> 1 bei Erfolg, 0 sonst.
+#
+# %opt kennt msno (Miniservernummer, optional), sowie room und detail
+# (beide optional, bislang nur von Miniserver-Systemmeldungen gefuellt -
+# Raumname und der volle Beschreibungstext des Miniservers).
+#
+# $msg ist ein Text oder ein FM::Meldung - dann gehen Code und Werte mit,
+# und der Server zeigt die Meldung in der Sprache des Betrachters.
+#
+# Darf NIEMALS sterben - der Aufrufer meldet gerade einen Fehler, und wenn
+# das Melden selbst stirbt, verliert er den urspruenglichen Fehler mit.
+# Deshalb liegt der gesamte Koerper in einem eval; jeder Fehlerpfad liefert 0.
 sub add {
     my ($dir, $sev, $src, $msg, %opt) = @_;
 
@@ -94,9 +140,18 @@ sub add {
         make_path($dir) if !-d $dir;
         my $f = _file($dir);
 
+        # Die Sperre gilt fuer den ganzen Vorgang - Lesen (zum Drosseln),
+        # Schreiben UND das eventuelle Kuerzen danach -, damit kein Leser
+        # oder anderer Schreiber dazwischen an eine halb fertige Datei
+        # geraet.
         my $lock = _lock($dir, LOCK_EX);
 
         my $lines = _read_raw_locked($f);
+        # ->utf8 ist Pflicht: _write_atomic schreibt/_read_raw_locked liest
+        # ueber :raw-Handles (echte Bytes) - ohne ->utf8 zerlegt JSON::PP eine
+        # UTF-8-Mehrbyte-Sequenz (z.B. "ß" in einem Meldungstext des
+        # Miniservers) in mehrere falsche Zeichen. Derselbe Fund wie bei
+        # FM::Spool (2026-09-10).
         my $j = JSON::PP->new->utf8;
         my $now = time();
         my $cutoff = $now - THROTTLE_SECS;
@@ -114,6 +169,8 @@ sub add {
                          || (defined $r->{msno} && defined $msno && $r->{msno} == $msno) )
                     && defined($r->{ts}) && $r->{ts} >= $cutoff )
                 {
+                    # Treffer: Zaehler erhoehen, Zeitstempel des ersten
+                    # Auftretens bleibt stehen.
                     $r->{n} = ($r->{n} || 1) + 1;
                     push @out, JSON::PP->new->canonical->utf8->encode($r);
                     $throttled = 1;
@@ -142,6 +199,8 @@ sub add {
         my $content = join('', map { "$_\n" } @out);
         _write_atomic($f, $content);
 
+        # _enforce_limit haelt die Sperre schon - wird hier bewusst nicht
+        # erneut genommen.
         _enforce_limit($dir);
 
         close $lock;
@@ -151,6 +210,11 @@ sub add {
     return $ok ? 1 : 0;
 }
 
+# Faellt die Datei ueber die Obergrenze, werden vorne Zeilen abgeschnitten,
+# bis sie wieder passt - wie FM::Spool::_enforce_limit. Immer an einer
+# Zeilengrenze.
+#
+# Setzt voraus, dass der Aufrufer bereits die exklusive Sperre haelt.
 sub _enforce_limit {
     my ($dir) = @_;
     my $f = _file($dir);
@@ -173,6 +237,13 @@ sub _enforce_limit {
     return;
 }
 
+# take($dir, $max) -> (\@events, $offset)
+#
+# Liest bis zu $max vollstaendige Datensaetze von vorn. $offset ist der
+# waehrend des Lesens mitgezaehlte Versatz und gehoert genau zu den
+# zurueckgegebenen Datensaetzen - er wird nicht aus ihnen zurueckgerechnet
+# (siehe FM::Spool::read). Eine kaputte Zeile zaehlt zum Versatz mit, damit
+# sie nicht ewig liegen bleibt.
 sub take {
     my ($dir, $max) = @_;
     my $f = _file($dir);
@@ -193,6 +264,7 @@ sub take {
 
     my @events;
     my $offset = 0;
+    # ->utf8: siehe Kommentar in add() oben - dieselbe Datei, derselbe Grund.
     my $j = JSON::PP->new->utf8;
     for my $line (split /\n/, $usable) {
         $offset += length($line) + 1;
@@ -211,6 +283,13 @@ sub take {
     return (\@events, $offset);
 }
 
+# truncate_to($dir, $offset) -> 1 bei Erfolg, 0 wenn der Versatz veraltet ist.
+#
+# Wie FM::Spool::truncate_to: gekuerzt wird erst nach bestaetigter
+# Uebertragung, und ein veralteter Versatz (weil _enforce_limit
+# zwischenzeitlich vorne gekuerzt hat) fuehrt NICHT zum Kuerzen an falscher
+# Stelle, sondern zu 0 - der Aufrufer liest dann beim naechsten Mal von vorn.
+# Lieber doppelt gemeldet als eine Meldung still verloren.
 sub truncate_to {
     my ($dir, $offset) = @_;
     my $f = _file($dir);
@@ -242,4 +321,3 @@ sub truncate_to {
 }
 
 1;
-

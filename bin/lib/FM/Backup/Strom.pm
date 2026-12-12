@@ -1,9 +1,25 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Backup::Strom;
+#
+# Ein Backup im Datenstrom hochladen - wie das SmartFleet-Gateway (Spec
+# 2026-10-06-esp32-p2-backup, fuers Plugin 2026-10-08-plugin-backup-
+# datenstrom): backup/init im Streaming-Modus, dann Datei fuer Datei holen,
+# packen, verschluesseln und in 1-MB-Stuecken hinaus, am Ende backup/complete
+# mit dem Startkopf.
+#
+# NICHTS LANDET AUF DER SPEICHERKARTE. Eine Datei vom Miniserver liegt
+# hoechstens fuer die Dauer ihres Packens in einem Wegwerfverzeichnis unter
+# /dev/shm (FM::Paths::laufzeit), das Archiv selbst entsteht nirgends ganz -
+# im Speicher steht nur das jeweils offene Stueck. Vorher entstand jede
+# Generation als Datei in der Ablage auf der Karte, wurde dort gehalten und
+# erst danach hochgeladen.
+#
+# Ob ein Stand schon bekannt ist, entscheidet der Server: bei init ueber den
+# Listen-Fingerabdruck (list_fp, aus fslist ohne eine Datei zu lesen), bei
+# complete ueber den Inhalts-Fingerabdruck. Das Plugin muss sich dafuer
+# nichts merken.
+#
+# Kein Wiederaufsetzen: ein abgebrochener Lauf kostet diesen Lauf, den halben
+# Upload raeumt der Server ab (FM\Backup::sweep bzw. das naechste init).
 use strict;
 use warnings;
 use JSON::PP;
@@ -20,12 +36,16 @@ use FM::B64;
 use constant CHUNK    => 1048576;
 use constant LESEN    => 65536;
 
+# SHA-256 ueber die sortierten Zeilen pfad\0groesse\0datum\n - wie
+# fm_bk_list_fp im Gateway (Fixture esp_backup_faelle.json).
 sub list_fp {
     my ($dateien) = @_;
     my @z = map { join("\0", $_->{path}, $_->{size} + 0, $_->{datum} // '') . "\n" } @$dateien;
     return sha256_hex(join '', sort @z);
 }
 
+# Obergrenze fuer init: Rohgroesse + 0,1 % + 64 KB (Deflate waechst im
+# schlimmsten Fall um wenige Byte je 64 KB, dazu Kopf und AES-Auffuellung).
 sub size_max {
     my ($summe) = @_;
     return $summe + int($summe / 1000) + 65536;
@@ -43,8 +63,11 @@ sub scope_string {
 sub _post {
     my ($cfg, $keyfile, $pfad, $daten, $roh) = @_;
     my $body = JSON::PP->new->canonical->encode($daten);
+    # Der signierte Pfad traegt das Praefix der Basis-URL - auf Shared
+    # Hosting ist ein Unterverzeichnis der Normalfall.
     my $sig_path = ($cfg->{path_prefix} || '') . $pfad;
     my $headers  = FM::Sig::headers($keyfile, $cfg->{site}, 'POST', $sig_path, $body);
+    # Die Backup-Bytes (Feld data) gehoeren nicht ins Debug-Log.
     my $vorschau = exists $daten->{data}
         ? { %$daten, data => '<' . length($daten->{data}) . ' Byte Base64, nicht protokolliert>' } : $daten;
     $roh->('-> POST ' . $cfg->{server} . $pfad . "\n" . JSON::PP->new->canonical->encode($vorschau));
@@ -54,6 +77,26 @@ sub _post {
     return ($st, ref($ans) eq 'HASH' ? $ans : {});
 }
 
+# %a:
+#   cfg, keyfile     Anmeldung beim Server
+#   msno, ts, scope (Zeichenkette), loxname (optional)
+#   passwort         Schluessel des Archivs; ohne wird nicht gesichert
+#   tresor           { enc_pub (base64url), key_version, helfer (Pfad zu
+#                      bin/fm_sfx1.php), segment (optional) }: versiegelt fuer
+#                      den Passwort Tresor (Spec 2026-10-21-backup-tresor) statt
+#                      7zAES mit passwort - das 7z ist dann ohne AES
+#   dateien          [ { name => 'prog/x' (ohne fuehrenden /), size, datum,
+#                        holen => sub -> Pfad einer lesbaren Datei | \$inhalt | undef
+#                                 (bei undef als zweiter Wert der HTTP-Status, 0 = keine Antwort),
+#                        weg => 1 (Datei nach dem Packen loeschen),
+#                        ohne_fp => 1 (nicht im Inhalts-Fingerabdruck),
+#                        fp_pfad => Pfad im Inhalts-Fingerabdruck, Vorgabe '/'.name,
+#                        modus => Unix-Rechte im Archiv (optional) } ]
+#   sagen, roh       Rueckrufe fuers Log (Fortschritt bzw. rohe Kommunikation)
+#   post, pause      nur fuer Tests: Ersatz fuer den signierten POST bzw. sleep
+#
+# Liefert { lage => 'done'|'known'|'abgelehnt'|'voll'|'error', meldung,
+#           files, fehlend => [pfade], fehlgrund => [{ pfad, status }], size, stuecke }.
 sub senden {
     my (%a) = @_;
     my $sagen = $a{sagen} || sub { };
@@ -69,8 +112,14 @@ sub senden {
         if !$tresor && (!defined $a{passwort} || $a{passwort} eq '');
     my $summe = 0;
     $summe += $_->{size} for @d;
+    # KEINE feste Hoechstgroesse (Nutzervorgabe 2026-10-08). size_max ist nur
+    # die Obergrenze aus den Rohgroessen, gegen die der Server "mehr Bytes als
+    # angekuendigt" prueft; die echte Grenze ist der Speicherplatz des
+    # Standorts, den der Server je Stueck an den empfangenen Bytes prueft (507).
     my $max = size_max($summe);
 
+    # Versiegelt: der Helfer startet vor init, das Siegel geht mit init.
+    # Dazu der Aufschlag von SFX1 (Kopf 25 Byte, 44 je Segment).
     my ($sfx, $siegel);
     my $seg = $tresor ? ($tresor->{segment} || CHUNK) : 0;
     if ($tresor) {
@@ -83,13 +132,14 @@ sub senden {
         $max += 25 + 44 * (int($max / $seg) + 2);
     }
 
+    # Mit Wiederholung: drei weitere Versuche nach 4, 8 und 16 s.
     my $mit_wdh = sub {
         my ($pfad, $daten) = @_;
         my ($st, $ans);
         for my $v (0 .. 3) {
             $pause->(2 << $v) if $v;
             ($st, $ans) = $post->($pfad, $daten);
-            last if $st && ($st < 500 || $st == 507);
+            last if $st && ($st < 500 || $st == 507);   # 507: Platz, kein Ausfall
         }
         return ($st || 0, $ans || {});
     };
@@ -123,12 +173,14 @@ sub senden {
     my $upload = $ans->{upload} // '';
     my $chunk  = (defined $ans->{chunk} && $ans->{chunk} =~ /\A[0-9]+\z/ && $ans->{chunk} > 0) ? $ans->{chunk} + 0 : CHUNK;
 
+    # Ausgabe des Writers: sha256_tail ueber alles ab Byte 32, volle Stuecke hinaus
     my ($puf, $nr, $gesamt, $grund, $voll) = ('', 0, 0, undef, 0);
     my $tail = Digest::SHA->new(256);
     my $stueck_senden = sub {
         return if $puf eq '';
         my ($cs, $ca) = $mit_wdh->('/api/backup/chunk.php',
                                    { upload => $upload, n => $nr, data => encode_base64($puf, '') });
+        # Verlorene Antwort: der Server hat das Stueck schon (409, next = nr + 1)
         if ($cs == 507) {
             $voll  = 1;
             $grund = FM::Meldung->new('grund_speicher_voll_stueck', $nr);
@@ -142,6 +194,7 @@ sub senden {
         $puf = '';
         $sagen->("Stueck $nr hochgeladen");
     };
+    # Versiegelt: Pruefsumme ueber alle hochgeladenen Bytes (SFX1).
     my $ganz = Digest::SHA->new(256);
     my $hinaus = sub {
         my ($p) = @_;
@@ -160,6 +213,9 @@ sub senden {
             $puf = $rest;
         }
     };
+    # Versiegelt geht das 7z ab Byte 32 in Segmente; der Startkopf (erst am
+    # Ende bekannt) kommt getrennt verschluesselt mit complete. Ein Segment
+    # bleibt zurueck, bis klar ist, ob es das letzte ist.
     my ($klar, $z7) = ('', 0);
     my $aus = !$tresor ? $hinaus : sub {
         my ($p) = @_;
@@ -219,6 +275,8 @@ sub senden {
     };
     if (!$ergebnis) {
         unlink $offen if defined $offen;
+        # $grund ist ein FM::Meldung (Code und Werte gehen an den Server),
+        # $@ ein technischer Text - nur der wird gesaeubert.
         my $m = $grund // $@;
         $m = FM::Meldung->new('grund_unbekannt') if !defined $m || "$m" eq '';
         $m =~ s/\s+\z// if !ref $m;
@@ -231,6 +289,7 @@ sub senden {
     return $ergebnis;
 }
 
+# Fehlertext eines eval ohne Zeilenende, fuer eine Meldung.
 sub _kurz {
     my ($t) = @_;
     $t = '' if !defined $t;
@@ -239,4 +298,3 @@ sub _kurz {
 }
 
 1;
-

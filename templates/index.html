@@ -1,10 +1,29 @@
 <!--
-    LoxBerry SmartFleet Gateway
-    Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-    Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-    die diesem Programm beiliegen (LICENSE).
--->
+    LoxBerry SmartFleet Gateway - Reiter "Status".
 
+    Zeigt nur, WIE ES STEHT. Alles Einstellbare liegt im Reiter "Einstellungen"
+    (settings.html), damit diese Seite auf einen Blick lesbar bleibt: Wer nach
+    einem Anruf des Kunden nachsieht, ob der Standort meldet, soll nicht an
+    Formularen vorbeiscrollen muessen.
+
+    Auch der Bereitstellungscode steht NICHT hier, sondern bei den
+    Einstellungen - dort, wo alles andere Aenderbare liegt. Diese Seite bleibt
+    reine Anzeige.
+
+    LoxBerry Design System: nur lb-*-Klassen, Farben ausschliesslich ueber
+    Tokens. Alle Texte aus templates/lang/.
+-->
+<!--
+    Zwei Klassen, die das Design System nicht mitbringt: ein Schild fuer den
+    Verbindungszustand und farbige Kaesten fuer "gut" und "schlecht". Das DS
+    kennt nur lb-callout-warning.
+
+    Die FARBEN kommen aus den DS-Tokens (--lb-success, --lb-danger), nicht aus
+    eigenen Werten: Sie folgen damit dem Hell/Dunkel-Umschalter und jeder
+    spaeteren Aenderung des Systems. Ein eigenes Gruen waere in einem dunklen
+    Thema falsch, und niemand wuesste, warum ausgerechnet dieses Plugin
+    daneben aussieht.
+-->
 <style>
 .fm-tag-ok, .fm-tag-weg {
     display: inline-block;
@@ -28,6 +47,10 @@
 
 <div class="lb-content">
 
+<!-- Der Verbindungszustand oben rechts, ueber allem - dieselbe Stelle wie auf
+     dem Einstellungs-Reiter, damit man ihn nicht suchen muss. Farbe UND Wort:
+     Eine Farbe allein waere fuer jemanden mit Rotgruenschwaeche keine
+     Information. -->
 <div class="fm-zustand" style="display:flex; justify-content:flex-end; margin-bottom:var(--lb-space-sm,8px);">
   <span class="<TMPL_VAR ZUSTAND_KLASSE>"><TMPL_VAR ZUSTAND_TEXT></span>
 </div>
@@ -45,6 +68,11 @@
 
 <TMPL_IF NAME="ANGEMELDET">
 
+  <!-- Kommt der Agent nicht durch, steht der Grund HIER und nicht nur im
+       Log. Ein Standort, der eingerichtet ist und trotzdem nichts meldet,
+       ist der Fall, in dem der Betreiber eine Erklaerung braucht - und der
+       einzige, in dem das Schild oben rechts rot ist, obwohl unten ein
+       Standort steht. -->
   <TMPL_IF NAME="SYNC_FEHLER_DA">
     <div class="lb-callout lb-callout-danger">
       <div class="lb-callout-title"><TMPL_VAR FM.SYNC_FEHLER_TITEL></div>
@@ -52,6 +80,8 @@
     </div>
   </TMPL_IF>
 
+  <!-- Zustand des Agenten, ausschliesslich aus der LOKALEN Konfiguration -
+       der Server wird dafuer nicht gefragt. -->
   <table class="lb-table">
     <tr><td><TMPL_VAR FM.LABEL_PARTNER></td><td><TMPL_VAR PARTNER_NAME></td></tr>
     <tr><td><TMPL_VAR FM.LABEL_STANDORT></td><td><TMPL_VAR SITE_NAME></td></tr>
@@ -61,7 +91,12 @@
     </TMPL_IF>
     <tr><td><TMPL_VAR FM.LABEL_LETZTER_POLL></td><td><TMPL_VAR POLL_ALTER></td></tr>
     <tr><td><TMPL_VAR FM.LABEL_LETZTES_BACKUP></td><td><TMPL_VAR BACKUP_ALTER></td></tr>
-
+    <!-- DIESELBEN TAGS WIE DER VERBINDUNGSZUSTAND OBEN RECHTS. Beides sind
+         Zustaende, die man im Vorbeigehen erfassen koennen soll - gleiche
+         Form, gleiche Farben, kein zweites Formenvokabular fuer dieselbe
+         Aussage. Gruen heisst hier "bereit", nicht "gut": Eine gesperrte
+         Fernwartung ist kein Fehler, aber sie ist der Grund, warum ein
+         Aufschalten gerade nicht ginge - und genau das will man sehen. -->
     <tr><td><TMPL_VAR FM.LABEL_TUNNEL_PW></td>
         <td><TMPL_IF NAME="TUNNEL_GESETZT"><span class="fm-tag-ok"><TMPL_VAR FM.JA></span><TMPL_ELSE><span class="fm-tag-weg"><TMPL_VAR FM.NEIN></span></TMPL_IF></td></tr>
     <tr><td><TMPL_VAR FM.LABEL_TUNNEL_ZUGRIFF></td>
@@ -70,6 +105,10 @@
         <td><TMPL_IF NAME="VAULT_AKTIV"><span class="fm-tag-ok"><TMPL_VAR FM.STATUS_AKTIV></span><TMPL_ELSE><span class="fm-tag-weg"><TMPL_VAR FM.STATUS_INAKTIV></span></TMPL_IF></td></tr>
   </table>
 
+  <!-- Ein offener Tunnel muss AUF DEM GERAET erkennbar sein, nicht nur beim
+       Partner. Die URL selbst steht hier NICHT: Sie ist fuer den Partner
+       bestimmt, nicht fuer die Person vor Ort. Die braucht nur die Tatsache,
+       dass jemand drin ist, mit Zeitpunkt und verbleibender Zeit. -->
   <TMPL_IF NAME="TUNNEL_OFFEN">
   <div class="lb-callout lb-callout-warning">
     <div class="lb-callout-title"><TMPL_VAR FM.TUNNEL_OFFEN_TITEL></div>
@@ -84,12 +123,17 @@
   </div>
   </TMPL_IF>
 
+  <!-- Die eigentliche Aufgabe dieser Seite (Spec 7.0): ein Link auf den
+       Server in einem neuen Tab. Danach laeuft alles ausserhalb des
+       LoxBerry-Rahmens. -->
   <div class="lb-actions">
     <a class="lb-btn lb-btn-primary" href="<TMPL_VAR SERVER_URL>" target="_blank" rel="noopener"><TMPL_VAR FM.BTN_OEFFNEN></a>
   </div>
 
 <TMPL_ELSE>
 
+  <!-- Rot, nicht gelb: Ohne Verbindung tut das Plugin nichts. Das ist kein
+       Hinweis am Rande, sondern der Zustand, der alles andere erklaert. -->
   <div class="lb-callout lb-callout-danger">
     <div class="lb-callout-title"><TMPL_VAR FM.NICHT_ANGEMELDET_TITEL></div>
     <p><TMPL_VAR FM.NICHT_ANGEMELDET_TEXT></p>

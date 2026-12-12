@@ -1,9 +1,13 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Backup::Fetch;
+
+# Dateien vom Miniserver holen: erst auflisten, dann einzeln ziehen.
+#
+# /dev/fslist liefert KEIN XML, sondern eine ls-l-artige Liste mit CRLF:
+#   d      0 Aug 22 06:50 sys
+#   -   1234 Aug 22 06:50 datei.xml
+# Typ, Groesse, Monat, Tag, Uhrzeit, Name - der Name kann Leerzeichen
+# enthalten, also bis Zeilenende greifen. Ein XML-Parser laeuft hier ins
+# Leere; genau das ist beim Vermessen zuerst passiert.
 
 use strict;
 use warnings;
@@ -17,11 +21,20 @@ use constant MAX_TIEFE => 8;
 my $UA;
 sub _ua {
     return $UA if $UA;
+    # verify_SSL aus: Miniserver tragen selbstsignierte Zertifikate.
     $UA = HTTP::Tiny->new(agent => 'fm-agent/1.0', timeout => 30,
                           verify_SSL => 0);
     return $UA;
 }
 
+# Eigene Huelle statt FM::Miniserver::get, damit der Test sie stubben kann,
+# ohne den Telemetrie-Sammler mitzuveraendern.
+#
+# $sagen (optional) bekommt die ROHE Anfrage/Antwort - Nutzerwunsch
+# 2026-09-07: "ich moechte sehen, ob er sich mit den Credentials aus
+# general.json erfolgreich einloggen kann". Das Passwort selbst steht NIE
+# im Log, nur OB Basic-Auth mitgeschickt wurde - der Antwortstatus (200 vs.
+# 401/403) sagt bereits, ob der Login gelang.
 sub _get {
     my ($base, $cred, $pfad, $sagen) = @_;
     $sagen ||= sub { };
@@ -46,6 +59,8 @@ sub parse_list {
         my ($typ, $size, $datum, $name) =
             $z =~ /^(\S+)\s+(\d+)\s+(\w{3}\s+\d+\s+[\d:]+)\s+(.+)$/;
         next if !defined $name;
+        # Das Datum geht in den Listen-Fingerabdruck (FM::Backup::Strom::
+        # list_fp) - mit einfachen Leerzeichen wie im Gateway: "Oct 6 15:13".
         $datum =~ s/\s+/ /g;
         next if $name eq '.' || $name eq '..';
         push @out, { name => $name, size => $size + 0, datum => $datum,
@@ -54,9 +69,30 @@ sub parse_list {
     return \@out;
 }
 
+# Begeht die angegebenen obersten Verzeichnisse und liefert die Dateien,
+# die laut Katalog ins Backup gehoeren.
+#
+# $grenze ist die Gesamtgroesse in Byte, ab der abgebrochen wird. Ohne sie
+# koennte ein unerwartet grosses Verzeichnis die Ramdisk fuellen - und der
+# Agent laeuft unbeaufsichtigt auf einer fremden Anlage.
+#
+# EIN NICHT AUFLISTBARES VERZEICHNIS BRICHT DEN GESAMTEN RUNDLAUF AB, statt
+# es zu uebergehen und mit dem Rest weiterzumachen. Das ist Absicht, keine
+# Nachlaessigkeit: ein unvollstaendiges Backup, das aussieht wie ein
+# vollstaendiges, ist gefaehrlicher als gar keins, weil man sich beim Restore
+# darauf verlaesst. Lieber laut scheitern und keine Generation anlegen, als
+# still ein Fuenftel der Dateien zu verlieren. Wer das zu einem stillen
+# Ueberspringen "reparieren" moechte: nicht tun. Ein Backup, dem
+# unbemerkt Dateien fehlen, faellt erst beim Wiederherstellen auf - also
+# genau dann, wenn es zu spaet ist.
 sub walk {
     my ($base, $cred, $dirs, $grenze, $sagen) = @_;
     $grenze = 512 * 1024 * 1024 if !$grenze || $grenze < 1;
+    # Optional: ruft $sagen->($text) fuer jedes besuchte Verzeichnis auf -
+    # der Aufrufer entscheidet, ob/wie das geloggt wird (fm_backup.pl nutzt
+    # das fuer Debug-Ausgaben, Nutzerwunsch 2026-09-07: der eigentliche
+    # Ablauf beim Holen der Dateien soll nachvollziehbar sein). Kein
+    # Aufrufer noetig, damit bestehende Aufrufe/Tests unveraendert bleiben.
     $sagen ||= sub { };
 
     my (@dateien, @fehler);
@@ -72,6 +108,19 @@ sub walk {
         $sagen->("Verzeichnis $pfad");
         my ($ok, $body) = _get($base, $cred, "/dev/fslist$pfad", $sagen);
         if (!$ok) {
+            # Ein einzelnes nicht auflistbares Verzeichnis merken und
+            # WEITERMACHEN. Frueher brach hier der ganze Rundlauf ab, mit der
+            # Begruendung, ein unvollstaendiges Backup sei gefaehrlicher als
+            # gar keins. Das kennt nur zwei Moeglichkeiten - still uebergehen
+            # oder alles verwerfen - und uebersieht die dritte: weitermachen
+            # UND melden. Der Aufrufer traegt die Fehlerliste in meta.json
+            # ein, setzt complete auf 0 und schickt ein warn-Event an den
+            # Server (Spec 5.5). Damit sieht das unvollstaendige Backup auch
+            # nicht mehr wie ein vollstaendiges aus.
+            #
+            # Der Abbruch hat sich sofort geraecht: /dev/fsget/sys/tokens.xml
+            # antwortet mit 403, und auf jeder Anlage waere JEDES Backup
+            # gescheitert.
             push @fehler, FM::Meldung->new('grund_auflisten', $pfad);
             return;
         }
@@ -86,6 +135,10 @@ sub walk {
             } else {
                 $summe += $e->{size};
                 if ($summe > $grenze) {
+                    # Die Groessengrenze ist etwas anderes als ein einzelner
+                    # Fehler: sie schuetzt die Ramdisk des LoxBerry. Hier wird
+                    # sehr wohl alles abgebrochen - weiterzusammeln wuerde
+                    # genau den Schaden anrichten, den die Grenze verhindert.
                     push @fehler, FM::Meldung->new('grund_groesse', $summe, $grenze);
                     $voll_abbruch = 1;
                     return;
@@ -99,6 +152,14 @@ sub walk {
     return (\@dateien, \@fehler);
 }
 
+# Holt eine Datei und schreibt sie direkt weg. Nicht ueber _get, damit auch
+# eine grosse Datei nicht als Ganzes im Speicher liegt.
+#
+# $sagen (optional) bekommt NUR die Anfragezeile und den Antwortstatus -
+# NIE den Inhalt: das hier sind die eigentlichen Backup-Bytes, und die
+# gehoeren explizit NICHT ins Log (Nutzerwunsch 2026-09-07: "keine binary
+# daten"). fm_backup.pl meldet Groesse/Erfolg je Datei bereits selbst
+# (siehe dortige Schleife) - hier geht es nur um die rohe HTTP-Ebene.
 sub get_to_file {
     my ($base, $cred, $pfad, $ziel, $sagen) = @_;
     $sagen ||= sub { };
@@ -122,10 +183,11 @@ sub get_to_file {
 
     if (!$r->{success}) {
         unlink $ziel;
+        # Dritter Wert: HTTP-Status fuer die Meldung (FM::Backup::Fehlliste);
+        # 599 ist HTTP::Tinys eigener Code fuer keine Antwort.
         return (0, 0, $r->{status} // 0);
     }
     return (1, $bytes);
 }
 
 1;
-

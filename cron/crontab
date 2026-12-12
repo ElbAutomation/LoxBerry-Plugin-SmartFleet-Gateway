@@ -1,11 +1,18 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 SHELL=/bin/bash
 MAILTO=""
 PATH=/usr/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
-17 2 * * *	loxberry sleep $((RANDOM \% 7200)) && perl REPLACELBPBINDIR/fm_healthcheck.pl --dir REPLACELBPCONFIGDIR --lbhomedir REPLACELBHOMEDIR >/dev/null 2>&1
+# m h  dom mon dow   user      command
 
+# SmartFleet-Healthcheck (Nutzerwunsch 2026-09-07): Der Core fuehrt seinen
+# eigenen taeglichen Healthcheck um 04:23 Uhr aus (system/cron/cron.d/
+# lbdefaults) und verzoegert ihn selbst nochmal zufaellig bis zu sechs
+# Stunden - das Ergebnis landet aber nur im lokalen Benachrichtigungssystem
+# des LoxBerry, der Partner sieht es nicht. Dieser Lauf hier ist bewusst
+# FRUEHER und unabhaengig davon und meldet Warnungen/Fehler zusaetzlich an
+# den Flottenserver. Der eigene Jitter (bis zu zwei Stunden, hier per sleep
+# wie beim Core-eigenen Lauf, nicht im Perl-Skript selbst - ein manueller
+# Aufruf von fm_healthcheck.pl soll immer sofort laufen) verhindert, dass
+# alle Standorte auf dieselbe Sekunde fallen. Das % muss in einer Crontab-
+# Zeile escaped werden, sonst schneidet cron die Zeile dort ab.
+17 2 * * *	loxberry sleep $((RANDOM \% 7200)) && perl REPLACELBPBINDIR/fm_healthcheck.pl --dir REPLACELBPCONFIGDIR --lbhomedir REPLACELBHOMEDIR >/dev/null 2>&1

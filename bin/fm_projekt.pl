@@ -1,8 +1,19 @@
 #!/usr/bin/perl
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
+
+# Erkennt Aenderungen am Loxone-Config-Programm eines Miniservers und laedt
+# den aktuellen Stand zum Server hoch. Eigenstaendiger Schritt, unabhaengig
+# vom Konfigurations-Backup (Subsystem 3) - siehe docs/superpowers/specs/
+# 2026-09-11-programmsicherung-loxplan-design.md.
+#
+# Anders als fm_backup.pl haelt dieses Skript die Projektdatei selbst
+# NICHT lokal vor: bei einer erkannten Aenderung wird sie in ein
+# Wegwerfverzeichnis auf der Laufzeitablage gezogen, entpackt, hochgeladen
+# und danach entfernt. Dauerhaft in state.json steht je Miniserver nur der
+# zuletzt bestaetigte LoxAPPversion3-Wert sowie - fuer den Schnellpfad
+# (Nutzerwunsch 2026-09-13) - Dateiname/Groesse/sha256 der zuletzt
+# tatsaechlich verarbeiteten Version, damit eine reine App-Aenderung ohne
+# neue Projektversion nicht jedes Mal Download/Entpacken/Hash der (bis zu
+# 64 MB grossen) Datei wiederholt.
 
 use strict;
 use warnings;
@@ -26,7 +37,7 @@ use FM::Projekt::Upload;
 use FM::Events;
 use FM::Meldung;
 
-use constant MAX_PROJEKT_GROESSE => 67108864;
+use constant MAX_PROJEKT_GROESSE => 67108864;   # 64 MB - dieselbe Grenze wie server/lib/Projekt.php::MAX_SIZE
 
 my ($dir, $msno_wahl, $verbose);
 GetOptions(
@@ -54,6 +65,12 @@ sub say_err  { print "$_[0]\n" if $verbose; FM::Loxlog::err($log, $_[0]); }
 sub say_deb  { print "$_[0]\n" if $verbose; FM::Loxlog::deb($log, $_[0]); }
 sub log_oeffnen { return if $log; $log = FM::Loxlog::start('projekt', 'Programmsicherung laeuft'); }
 
+# Ladet die aktuell neueste Projektdatei $datei vom Miniserver, entpackt sie
+# und berechnet Groesse/Hash/Metadaten - der "wirkliche" Ablauf, sowohl beim
+# ersten Versuch als auch als Rueckfall, wenn sich der Schnellpfad-
+# Zwischenspeicher (siehe Hauptschleife) als veraltet herausstellt.
+# Erfolg:    (1, $loxone, $groesse, $sha256, $metadaten)
+# Fehlschlag: (0, $fehlermeldung)
 sub voll_herunterladen_und_entpacken {
     my ($base, $cred, $msno, $datei, $arbeitsdir) = @_;
 
@@ -66,6 +83,8 @@ sub voll_herunterladen_und_entpacken {
     return (0, FM::Meldung->new('grund_nicht_holbar', $datei)) if !$got;
 
     my ($eok, $eziel_oder_fehler) = FM::Loxplan::entpacke($rohziel, $arbeitsdir);
+    # Das Arbeitsverzeichnis liegt im RAM (/dev/shm): die rohe Datei und das
+    # Entpackte nicht laenger halten als noetig.
     unlink $rohziel;
     remove_tree(File::Spec->catdir($arbeitsdir, 'entpackt'));
     return (0, FM::Meldung->new('grund_entpacken', $eziel_oder_fehler)) if !$eok;
@@ -99,6 +118,7 @@ if (!$ok_lb) {
 }
 
 my %miniservers = LoxBerry::System::get_miniservers();
+# Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung).
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
 for my $msno (keys %miniservers) {
     next if FM::Miniserver::ist_lokal($miniservers{$msno});
@@ -111,6 +131,9 @@ if (!%miniservers) {
 
 my $fehler_gesamt = 0;
 
+# Marker des Auftrags projekt_neu (fm_sync.pl): je Miniserver einmal vollstaendig
+# abrufen und hochladen, auch wenn sich die Programmversion nicht geaendert hat.
+# Die Entscheidung steht in FM::Loxplan::projekt_neu_plan.
 my $marker = File::Spec->catfile($rt, 'projekt_neu.req');
 my $marker_mtime = -e $marker ? (stat $marker)[9] : undef;
 my @lokal = sort { $a <=> $b } keys %miniservers;
@@ -120,6 +143,8 @@ my ($erzwingen_von, $marker_verwerfen) = FM::Loxplan::projekt_neu_plan(
     $marker_mtime, time(), ($cfg->{site} && $cfg->{server}) ? 1 : 0, \@lokal, \%erledigt);
 unlink $marker if $marker_verwerfen;
 
+# Nur den eigenen Schluessel zurueckschreiben: fm_sync.pl und fm_chart.pl
+# aendern state.json zwischenzeitlich ebenfalls.
 sub projekt_speichern {
     my $frisch = FM::State::load($rt);
     $frisch->{projekt} = $state->{projekt};
@@ -148,6 +173,10 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
     }
     my $app_version = FM::Miniserver::ll_value($vbody);
     if (!defined $app_version || $app_version eq '') {
+        # HTTP war erfolgreich, aber die Antwort liess sich nicht auswerten
+        # (z.B. eine HTML-Fehlerseite statt der LL-Huelle) - das ist kein
+        # "geaendert", sonst versuchte der naechste Block eine Extraktion
+        # mit einem leeren quelle_ts, die der Server ohnehin ablehnt.
         say_v("Miniserver $msno: LoxAPPversion3 nicht lesbar");
         next;
     }
@@ -160,6 +189,10 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
     log_oeffnen();
     say_v("Miniserver $msno: Programmaenderung erkannt");
 
+    # Kein abschliessender Schraegstrich - dasselbe Muster wie
+    # FM::Backup::Fetch::walk() ("/dev/fslist$pfad" mit $pfad='/prog'),
+    # bereits an einem echten Miniserver abgeglichen (CLAUDE.md,
+    # Catalog.pm-Klassenkommentar).
     my ($lok, $lbody) = FM::Miniserver::get($base, $cred, '/dev/fslist/prog',
         sub { say_deb("Miniserver $msno: $_[0]") });
     if (!$lok) {
@@ -189,6 +222,14 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
 
     my $arbeitsdir = File::Spec->catdir($rt, 'projekt', "ms$msno");
 
+    # Schnellpfad (Nutzerwunsch 2026-09-13): derselbe Dateiname wie beim
+    # letzten Mal (er traegt den Speicherzeitpunkt auf die Sekunde) heisst
+    # mit an Sicherheit grenzender Wahrscheinlichkeit unveraendertes
+    # .Loxone-Programm - LoxAPPversion3 kann sich auch durch eine reine
+    # App-Aenderung geaendert haben, ohne dass sich am Programm selbst
+    # etwas tut (am echten Geraet nachgewiesen). Download/Entpacken/Hash
+    # dafuer sind dann reine Verschwendung; der zwischengespeicherte Hash
+    # genuegt dem Server, um "known" zu antworten (Projekt::init()).
     my $bekannt_datei   = $state->{projekt}{$msno}{dateiname};
     my $bekannt_sha256  = $state->{projekt}{$msno}{sha256};
     my $bekannt_groesse = $state->{projekt}{$msno}{groesse};
@@ -211,6 +252,13 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
         ($loxone, $groesse, $sha256, $metadaten) = @rest;
     }
 
+    # LoxAPP3.json mitsichern (Nutzerwunsch 2026-09-12: "immer wenn auch die
+    # .loxone aktualisiert wird ... wir brauchen sie spaeter noch") - rein
+    # bestes Bemuehen: schlaegt der Abruf fehl, wird trotzdem hochgeladen,
+    # nur eben ohne sie. Derselbe Endpunkt, den FM::Miniserver::identity()
+    # fuer das Inventar nutzt, hier aber der ROHE Koerper statt der
+    # geparsten Struktur - identity() selbst waere hier fehl am Platz, es
+    # cacht/verrechnet Felder, die dieser Schritt nicht braucht.
     my ($jok, $jbody) = FM::Miniserver::get($base, $cred, '/data/LoxAPP3.json',
         sub { say_deb("Miniserver $msno: $_[0]") });
     if (!$jok) {
@@ -224,6 +272,11 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
             $metadaten, $loxapp3, \&say_v, \&say_deb);
 
         if ($lage eq 'retry') {
+            # Der Schnellpfad-Zwischenspeicher war veraltet - der Server
+            # kennt diese Version doch nicht (z.B. server-seitig geloescht).
+            # Jetzt WIRKLICH herunterladen und im selben Poll erneut
+            # versuchen, statt bis zur naechsten LoxAPPversion3-Aenderung
+            # stecken zu bleiben.
             say_v("Miniserver $msno: Server kennt die zwischengespeicherte Version nicht mehr - hole sie jetzt wirklich");
             my ($ok, @rest) = voll_herunterladen_und_entpacken($base, $cred, $msno, $datei, $arbeitsdir);
             if ($ok) {
@@ -242,6 +295,9 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
             say_err("Miniserver $msno: Uebertragung fehlgeschlagen - $meldung");
             $fehler_gesamt++;
         } elsif ($lage eq 'abgelehnt') {
+            # Mehrere Gateways: ein anderes Gateway uebertraegt diesen
+            # Miniserver. Der Stand wird gemerkt, damit erst eine neue
+            # Programmversion wieder einen Versuch ausloest.
             $state->{projekt}{$msno}{app_version} = $app_version;
             $state->{projekt}{$msno}{dateiname}   = $datei;
             $state->{projekt}{$msno}{sha256}      = $sha256;
@@ -269,4 +325,3 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
 marker_aufraeumen();
 FM::Loxlog::ende($log);
 exit($fehler_gesamt > 0 ? 1 : 0);
-

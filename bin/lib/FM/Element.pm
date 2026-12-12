@@ -1,9 +1,12 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Element;
+
+# Elementdatei: Abruf unbekannter Bausteintypen. Der Server nennt Typen, die
+# er nicht kennt (element_pruefung); der Agent liest je Eintrag EINMAL den
+# Baustein und meldet, welche Ausgaenge Zahl und welche Text sind. Reine
+# Funktionen, der Abruf kommt als Coderef von aussen.
+#
+# Typen mit TEXT im Namen werden nie abgerufen: /all schreibt bei
+# Textbausteinen und wuerde sie veraendern.
 
 use strict;
 use warnings;
@@ -40,6 +43,9 @@ sub pruefung_roh {
     return $j;
 }
 
+# Rest zurueckschreiben nur, wenn die Datei seit dem Laden unveraendert ist;
+# sonst kam inzwischen eine frische Liste von fm_sync - der Rest wird
+# verworfen, der Server liefert erneut.
 sub pruefung_rest_speichern {
     my ($rt, $rest, $roh_vorher) = @_;
     my $jetzt = pruefung_roh($rt);
@@ -60,6 +66,8 @@ sub pruefung_laden {
     return [ grep { _gueltig($_) } @$d ];
 }
 
+# Liegt im Laufzeitverzeichnis (RAM-Disk). Ungueltige Eintraege fliegen raus,
+# die Liste ist auf LISTE_MAX begrenzt, geschrieben wird nur bei Aenderung.
 sub pruefung_speichern {
     my ($rt, $liste) = @_;
     return 0 if ref($liste) ne 'ARRAY';
@@ -86,6 +94,7 @@ sub pruefung_speichern {
     return 1;
 }
 
+# Antwort von /all: undef bei unlesbarer Antwort, sonst { Name => zahl|text }.
 sub klassifizieren {
     my ($body) = @_;
     return undef if !defined $body;
@@ -111,6 +120,8 @@ sub klassifizieren {
 
 sub _nr { my ($k) = @_; return $k =~ /(\d+)\z/ ? $1 + 0 : 0; }
 
+# Einfacher Baustein (nur das Feld value): wie beim Erfassen (parse_all) mit
+# Einheit erlaubt, gemeldet als Ausgang mit dem Namen value.
 sub _art_einfach {
     my ($v) = @_;
     my ($z) = FM::Chart::zahl_mit_einheit($v);
@@ -122,6 +133,10 @@ sub _pause {
     select(undef, undef, undef, $ms / 1000) if $ms > 0;
 }
 
+# $abruf->($msno, $uuid) liefert (ok, body). Rueckgabe (\@ep, \@rest): hoechstens
+# LAUF_MAX Eintraege je Aufruf, nacheinander mit Pause; abgelaufene deadline
+# stellt den Rest zurueck. Einen Ergebnissatz {msno,b,typ,ok,ausgaenge} liefert
+# jeder bearbeitete Eintrag, ok als Zahl 1 oder 0.
 sub abrufen {
     my ($liste, $abruf, %opt) = @_;
     my $deadline = $opt{deadline};
@@ -138,6 +153,13 @@ sub abrufen {
         $bearbeitet++;
         my %r = (msno => $e->{msno} + 0, b => $e->{b}, typ => $e->{typ}, ok => 0 + 0, ausgaenge => {});
         if ($e->{typ} =~ /text/i) {
+            # ok = 1 mit leeren Ausgaengen, NICHT ok = 0: Der Server
+            # schliesst den Typ dadurch nach drei Versuchen als "ignorieren"
+            # ab und fragt nie wieder. Mit ok = 0 gaebe es "fehlgeschlagen",
+            # und dieser Vermerk verfaellt - der Typ kaeme in jedem Zyklus
+            # erneut in die Warteschlange, ohne je abgerufen zu werden.
+            # Abgerufen wird er so oder so nicht: Bei Textbausteinen
+            # schreibt /all.
             $r{ok} = 1 + 0;
             push @ep, \%r;
             next;
@@ -155,4 +177,3 @@ sub abrufen {
 }
 
 1;
-

@@ -1,9 +1,9 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Roots;
+
+# Die eingebauten Vertrauenswurzeln.
+#
+# DIESE DATEI WIRD VON tools/pki/fm-pki root-init ERZEUGT.
+# Nicht von Hand bearbeiten - der naechste Lauf ueberschreibt sie.
 
 use strict;
 use warnings;
@@ -24,4 +24,3 @@ sub roots {
 }
 
 1;
-

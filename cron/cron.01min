@@ -1,12 +1,59 @@
 #!/bin/sh
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
+#
+# Der Minutentakt des Agenten. Der Core kopiert diese Datei nach
+# system/cron/cron.01min/<pluginname> unterhalb des LoxBerry-Homeverzeichnisses
+# und ruft sie als Benutzer loxberry auf.
+#
+# SECHS SCHRITTE IN DIESER REIHENFOLGE, und die Reihenfolge ist der Inhalt
+# dieser Datei:
+#
+#   1. fm_collect  sammelt Kennzahlen und legt sie im Spool ab
+#   2. fm_chart    liest die vom Partner gewaehlten Chart-Werte und die
+#                  Einzelanforderungen des Servers und legt sie im Spool ab
+#   3. fm_backup   prueft den Zeitplan und sichert bei Bedarf im Datenstrom
+#   4. fm_vault    reiht geaenderte Miniserver-Passwoerter fuer den Tresor
+#                  ein (nur mit Opt-in) - VOR fm_sync, damit ein geaenderter
+#                  Wert noch im selben Lauf hinausgeht
+#   5. fm_sync     schickt alles zum Server und holt Auftraege
+#   6. fm_projekt  prueft das Loxone-Programm auf Aenderung und laedt es bei
+#                  Bedarf hoch - unabhaengig von fm_backup (siehe dortiger
+#                  Klassenkommentar in FM::Loxplan/fm_projekt.pl)
+#
+# Sammeln vor Senden: andernfalls ginge jede Messung eine Minute spaeter raus
+# als noetig. Backup vor Sync, damit die Meldungen eines Backups noch im
+# selben Lauf zum Server gehen. fm_backup laedt selbst hoch, im Datenstrom
+# und ohne Ablage auf der SD-Karte (Spec 2026-10-08-plugin-backup-
+# datenstrom); fm_sync hat mit dem Backup nichts mehr zu tun.
+#
+# JEDER SCHRITT ENTSCHEIDET SELBST, ob er diesmal etwas tut: fm_collect
+# sammelt nur alle paar Minuten (Vorgabe fuenf), fm_backup nur nach seinem
+# Zeitplan. Der Minutentakt ist die Uhr, nicht der Auftrag.
+#
+# KEIN set -e: Ein gescheiterter Sammellauf darf den Sync nicht verhindern.
+# Genau dann wird er naemlich gebraucht - der Server soll erfahren, dass es
+# dem Standort schlecht geht. Deshalb laufen alle sechs Schritte unabhaengig
+# voneinander.
+#
+# AUSGABE: Die Skripte fuehren (Stand heute) kein eigenes Logfile; ohne
+# --verbose sind sie im Normalfall still. Ausgabe eines Cronjobs landet sonst
+# in einer Mail an root, die auf einem LoxBerry niemand liest. Deshalb geht
+# STDOUT weg und STDERR in eine Logdatei - Fehler bleiben lesbar, Routine
+# erzeugt nichts.
+#
+# Dass die Skripte selbst LoxBerry::Log benutzen, waere der saubere Weg und
+# ist ein eigener Schritt; bis dahin ist diese Umleitung die Stelle, an der
+# ein Fehler ueberhaupt sichtbar wird.
 
+# Der eigene Pfad traegt den Pluginordner - der ist dynamisch, weil der Core
+# bei einer Namenskollision 01, 02, ... anhaengt. Er wird deshalb abgeleitet
+# und nicht geraten. readlink -f, weil der Core die Datei kopiert, ein
+# Symlink aber jederzeit dazwischenkommen kann.
 SELF="$(readlink -f "$0")"
 PLUGIN="$(basename "$SELF")"
 
+# LBHOMEDIR kommt aus /etc/environment; steht es nicht in der Umgebung des
+# Cron-Laufs, wird es aus dem eigenen Pfad abgeleitet. Kein hart kodierter
+# Basispfad - die Vorgabe ist eine Vorgabe, keine Zusage.
 if [ -z "$LBHOMEDIR" ]; then
     LBHOMEDIR="${SELF%/system/cron/*}"
 fi
@@ -15,17 +62,27 @@ BINDIR="$LBHOMEDIR/bin/plugins/$PLUGIN"
 CONFIGDIR="$LBHOMEDIR/config/plugins/$PLUGIN"
 DATADIR="$LBHOMEDIR/data/plugins/$PLUGIN"
 
+# Ohne Konfiguration ist das Plugin installiert, aber noch nicht angemeldet -
+# dann gibt es nichts zu tun, und zwar still. Eine Fehlermeldung im
+# Minutentakt waere die zuverlaessigste Art, die Logs unlesbar zu machen.
 [ -f "$CONFIGDIR/agent.json" ] || exit 0
 
 LOGDIR="$LBHOMEDIR/log/plugins/$PLUGIN"
 LOG="$LOGDIR/cron.log"
 mkdir -p "$LOGDIR" 2>/dev/null
 
+# Das Log-Verzeichnis liegt auf einer RAM-Disk. Ein Fehler, der sich jede
+# Minute wiederholt, fuellt sie sonst zuverlaessig - und ein volles /run ist
+# ein groesserer Schaden als der Fehler, den es meldet. Deshalb ein Riegel bei
+# 256 KB: die letzten 200 Zeilen bleiben, der Rest geht.
 if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 262144 ]; then
     tail -n 200 "$LOG" > "$LOG.neu" 2>/dev/null && mv "$LOG.neu" "$LOG"
 fi
 
 lauf() {
+    # STDOUT weg, STDERR mit Zeitstempel ins Log. Der Zeitstempel steht vor
+    # der Zeile und nicht am Anfang des Laufs: Bei einem Fehler will man
+    # wissen, wann ER auftrat, nicht wann der Cronjob startete.
     "$@" 2>&1 >/dev/null | while IFS= read -r zeile; do
         echo "$(date -u '+%Y-%m-%d %H:%M:%S') UTC $zeile" >> "$LOG"
     done
@@ -39,4 +96,3 @@ lauf perl "$BINDIR/fm_sync.pl"    --dir "$CONFIGDIR"
 lauf perl "$BINDIR/fm_projekt.pl" --dir "$CONFIGDIR"
 
 exit 0
-

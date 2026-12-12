@@ -1,10 +1,15 @@
 <!--
-    LoxBerry SmartFleet Gateway
-    Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-    Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-    die diesem Programm beiliegen (LICENSE).
--->
+    LoxBerry SmartFleet Gateway - Reiter "Logfiles".
 
+    LOGLIST kommt von LoxBerry::Web::loglist_html(): die Liste, die auch der
+    Log-Manager des LoxBerry zeigt, samt Ansehen und Loeschen. Kein eigener
+    Nachbau - eine zweite Darstellung derselben Dateien wuerde beim naechsten
+    Umbau des Log-Managers auseinanderlaufen.
+
+    Die Liste holt der Core ueber einen HTTP-Aufruf an den eigenen Webserver.
+    Scheitert der, bleibt die Seite stehen und sagt es - eine leere Seite waere
+    ein Fehler ohne Meldung.
+-->
 <div class="lb-content">
 
 <div class="lb-card">

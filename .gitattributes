@@ -3,3 +3,6 @@
 *.png binary
 *.jpg binary
 *.zip binary
+
+# Nicht im Quellarchiv eines Releases (das Archiv ist das Installationspaket)
+.gitattributes export-ignore

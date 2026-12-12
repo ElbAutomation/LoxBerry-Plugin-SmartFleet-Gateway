@@ -1,14 +1,21 @@
 #!/usr/bin/perl
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
+
+# Reiht die Miniserver-Passwoerter fuer den SmartFleet-Tresor ein.
+#
+# Laeuft aus dem Minutentakt, VOR fm_sync.pl, damit ein geaenderter Wert noch
+# im selben Lauf hinausgeht. Ohne gueltiges Opt-in tut das Skript nichts und
+# sagt nichts - das ist der Normalfall. Verschluesselt wird nur, wenn der
+# Schluessel des Servers gepinnt ist und sich das Passwort geaendert hat
+# (FM::Vault::ms_einreihen). Ohne --verbose ist das Skript still, Fehler gehen
+# nach STDERR.
 
 use strict;
 use warnings;
 use Getopt::Long;
 
 use FindBin qw($Bin);
+# Zwei Pfade, weil Repo und Installation verschieden liegen: Im Repo ist lib/
+# ein Geschwister von bin/, im Plugin-Archiv liegt es UNTER bin/.
 use lib "$Bin/lib", "$Bin/../lib";
 
 use FM::Config;
@@ -34,9 +41,15 @@ if (!defined $sitekey || !length($sitekey)) {
     exit 0;
 }
 
+# Das Tunnel-Passwort (Fernwartung) liegt auf dem LoxBerry und geht auch ohne
+# LoxBerry::System und ohne Namen vom Server in den Tresor, sobald ein Pin da ist.
 my $t = FM::Vault::tunnel_einreihen_gespeichert($dir, $sitekey);
 say_v('Tunnel-Passwort: ' . ($t ? 'eingereiht' : 'nichts einzureihen'));
 
+# LoxBerry::System weich laden. get_miniservers steht in KEINER Exportliste
+# - ein import dafuer stirbt. Und \&Paket::sub scheitert nicht, wenn die
+# Funktion fehlt: Perl legt eine leere Vorwaertsdeklaration an, der Fehler
+# kaeme erst beim Aufruf, ausserhalb des eval.
 my $ok_lb = eval {
     require LoxBerry::System;
     no strict 'refs';
@@ -49,14 +62,23 @@ if (!$ok_lb) {
     exit 0;
 }
 
+# Die Eintraege tragen den Namen, den der Miniserver in der WebUI des Servers hat
+# (auch einen benutzerdefinierten). Der Server schickt ihn mit der Poll-Antwort;
+# solange noch keine Antwort mit Namen da ist, wird noch nichts gesendet -
+# sonst ginge zuerst ein anderer Name (der des LoxBerry) in den Tresor.
 if (!FM::Vault::namen_bekannt($dir)) {
     say_v('Noch keine Anzeigenamen vom Server - der Laeufer beendet sich.');
     exit 0;
 }
 
 my %miniservers = LoxBerry::System::get_miniservers();
+# Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung) -
+# die Passwoerter weggelassener versiegelt das Gateway, das sie uebertraegt.
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
 
+# Nur lokal angebundene Miniserver, wie bei Telemetrie und Backup - siehe
+# FM::Miniserver::ist_lokal() fuer den Grund (Lizenzgrenze). ist_lokal()
+# liefert 1 fuer lokal: ueberspringen wird also, was NICHT lokal ist.
 for my $msno (sort { $a <=> $b } keys %miniservers) {
     my $ms = $miniservers{$msno};
     if (!FM::Miniserver::ist_lokal($ms)) {
@@ -73,4 +95,3 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
 }
 
 exit 0;
-

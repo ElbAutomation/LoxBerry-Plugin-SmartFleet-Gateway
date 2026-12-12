@@ -1,8 +1,10 @@
 #!/usr/bin/perl
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
+
+# Charts: liest alle fuenf Minuten die vom Partner gewaehlten Ausgaenge und
+# beantwortet jede Minute die Einzelanforderungen des Servers (aktuelle Werte
+# fuer die Systemwerte-Ansicht). Die Werte gehen in den Spool, fm_sync.pl
+# schickt sie mit. Laeuft im Minutentakt, jeder Lauf entscheidet selbst, ob er
+# etwas tut. Der Bausteinkatalog kommt aus der Projektdatei (fm_projekt.pl).
 
 use strict;
 use warnings;
@@ -62,6 +64,7 @@ if (!$ok_lb) {
 }
 
 my %miniservers = LoxBerry::System::get_miniservers();
+# Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung).
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
 for my $msno (keys %miniservers) {
     next if FM::Miniserver::ist_lokal($miniservers{$msno});
@@ -97,6 +100,8 @@ for my $msno (sort { $a <=> $b } keys %anf_je_ms) {
         return FM::Miniserver::get($base, $cred, "/jdev/sps/io/$u/all");
     };
     my ($cr, $rest) = FM::Chart::anforderungen_lesen($anf_je_ms{$msno}, $abruf, deadline => $lauf_deadline);
+    # Die Einheit nur weiterreichen, wenn eine da ist - sonst schnitte diese
+    # Abbildung sie wieder ab, die anforderungen_lesen gerade gelesen hat.
     push @antworten, map {
         my $a = { msno => $msno + 0, b => $_->{b}, o => $_->{o}, v => $_->{v} };
         $a->{e} = $_->{e} if defined $_->{e} && $_->{e} ne '';
@@ -167,4 +172,3 @@ for my $k (qw(chart chart_next)) {
 }
 FM::State::save($rt, $frisch);
 exit 0;
-

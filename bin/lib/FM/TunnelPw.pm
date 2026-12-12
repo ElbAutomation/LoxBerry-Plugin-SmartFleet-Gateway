@@ -1,9 +1,20 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::TunnelPw;
+
+# Tunnel-Passwort: erzeugen, pruefen, zu K ableiten, K ablegen.
+#
+# Spec 4.3: Der Server sieht das Passwort NIE. Er reicht nur eine
+# HMAC-Antwort durch, die der Agent gegen sein lokales K prueft. Dieses
+# Modul stellt das Fundament: Vergabe und Ableitung des Passworts auf dem
+# LoxBerry. Gespeichert wird ausschliesslich K, nie das Passwort selbst -
+# wer die Ablage liest, kann einen Tunnel oeffnen, das Passwort aber
+# nirgends sonst ausprobieren.
+#
+# Die Pruefung ist eine von drei unabhaengigen Sicherheitsbedingungen
+# (Spec 4.3, Bedingung B) - sie wird erzwungen, nicht angemahnt. Fehlt das
+# Modul Data::Password::zxcvbn, gilt das Passwort als abgelehnt, nicht als
+# angenommen. Umgekehrtes Vorzeichen zur QR-Code-Erzeugung am Server:
+# dort ist ein fehlender QR-Code Bequemlichkeit, hier ist eine fehlende
+# Pruefung eine ausgefallene Sicherheitsbedingung.
 
 use strict;
 use warnings;
@@ -11,7 +22,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp;
 
-use constant SCHWELLE_BIT => 45;
+use constant SCHWELLE_BIT => 45;   # Spec 4.3: unter 45 Bit wird abgelehnt
 
 my @WORTLISTE;
 
@@ -19,6 +30,19 @@ sub _moduldir {
     return dirname(__FILE__);
 }
 
+# Wortliste fuer erzeugen(): 2048 kurze deutsche Woerter ohne Umlaute, exakt
+# gezaehlt (nicht "rund 2048") - log2(2048) = 11 Bit je Wort, sechs Woerter
+# also 66 Bit. Herkunft: gefiltert aus der freien Diceware-Wortliste
+# https://github.com/dys2p/wordlists-de (Unlicense/CC0/BSD-3), nicht aus
+# dem Debian-Paket wngerman. wngerman ist ein Rechtschreibwoerterbuch mit
+# 356010 Eintraegen (gemessen, Fassung 20161207-15) - nach dem gleichen
+# Filter (^[a-z]{4,8}$, Kleinbuchstaben, keine Umlaute) bleiben 25190
+# Kandidaten, aber unkuratiert: Flexionsformen, Abkuerzungen und seltene
+# Fachbegriffe sind darunter, und das Paket waere ein zusaetzlicher
+# Debian-Abhaengigkeit von 693 KB nur fuer ein paar tausend Woerter. Die
+# Diceware-Liste ist dagegen eigens fuer Passphrasen kuratiert (eindeutig,
+# gut zu tippen, keine Verwechslungspaare) und kommt als eine einzige
+# ~16-KB-Datei ohne neues Paket aus.
 sub _wortliste {
     return @WORTLISTE if @WORTLISTE;
     my $datei = File::Spec->catfile(_moduldir(), 'wortliste.txt');
@@ -33,6 +57,11 @@ sub _wortliste {
     return @WORTLISTE;
 }
 
+# Zufaelliger Index 0..($n-1), unverzerrt - vorausgesetzt $n ist eine
+# Zweierpotenz. Zwei Zufallsbyte (16 Bit) werden per Und-Maske auf log2($n)
+# Bit gekuerzt: da 65536 ein Vielfaches von $n ist, entsteht keine
+# Modulo-Verzerrung. Quelle ist /dev/urandom, wie FM::Sig::new_nonce; der
+# Rueckfall auf rand() deckt Windows-Entwicklungsrechner ab.
 sub _zufallsindex {
     my ($n) = @_;
     die "FM::TunnelPw: n muss eine Zweierpotenz > 0 sein\n"
@@ -43,6 +72,15 @@ sub _zufallsindex {
         close $fh;
     }
     if (!defined $bytes || length($bytes) != 2) {
+        # Auf einem Linux-System ist ein fehlendes /dev/urandom ein kaputtes
+        # System, kein Sonderfall - dort wird STERBEN statt auf rand()
+        # auszuweichen. rand() ist vorhersagbar, und dieses Passwort ist
+        # Bedingung B aus Spec 4.3: Ein still schwaecher erzeugtes Passwort
+        # faellt niemandem auf, weil das Ergebnis genauso aussieht.
+        #
+        # Der Rueckfall bleibt nur fuer den Windows-Entwicklungsrechner, wo
+        # /dev/urandom schlicht nicht existiert und ohnehin kein echtes
+        # Passwort vergeben wird.
         die "FM::TunnelPw: /dev/urandom nicht lesbar - kein sicheres Passwort erzeugbar\n"
             if $^O !~ /MSWin32|msys|cygwin/;
         $bytes = pack('n', int(rand(65536)));
@@ -58,6 +96,13 @@ sub erzeugen {
     return join('-', @gewaehlt);
 }
 
+# Liefert { ok, bits, meldung }. ok=0 heisst: ablehnen, nicht nur bemaengeln.
+#
+# zxcvbn liefert guesses_log10 (Zehnerlogarithmus der geschaetzten
+# Rateversuche). Umrechnung in Bit: bits = guesses_log10 * log2(10), denn
+# log2(guesses) = log10(guesses) * log2(10). Verglichen wird direkt gegen
+# die 45-Bit-Schwelle aus Spec 4.3 - das ist die exakte Grenze, keine
+# gerundete Ersatzschwelle in guesses_log10.
 sub pruefen {
     my ($pw) = @_;
     $pw = '' if !defined $pw;
@@ -94,6 +139,15 @@ sub _slurp_raw {
     return defined $data ? $data : '';
 }
 
+# K = PBKDF2-HMAC-SHA256(Passwort, Salt=SiteId, 600000 Runden, 32 Byte).
+# Ueber die openssl-CLI, wie Ed25519 in FM::Keys - kein CPAN-Modul dafuer.
+#
+# -binary liefert die rohen 32 Byte auf stdout (ueber -out in eine Datei
+# umgelenkt); ohne -binary gaebe openssl Hex MIT Doppelpunkten aus, die
+# vor einem Vergleich erst entfernt werden muessten. Die rohen Byte werden
+# hier selbst in verlustfreies Hex ohne Trenner umgewandelt - das ist das
+# Format, das Task 3 (WebCrypto im Browser) und Task 5 (Pruefung im Agent)
+# ebenfalls erwarten.
 sub ableiten {
     my ($pw, $site_id) = @_;
     die "FM::TunnelPw: Passwort fehlt\n" if !defined $pw || $pw eq '';
@@ -119,6 +173,8 @@ sub ableiten {
     return unpack('H*', $raw);
 }
 
+# Ablage: nur K, nie das Passwort. Datei 0600, damit nur der Besitzer
+# (loxberry) sie lesen kann.
 sub speichern {
     my ($dir, $K) = @_;
     die "FM::TunnelPw: Verzeichnis fehlt\n" if !defined $dir || $dir eq '';
@@ -126,6 +182,15 @@ sub speichern {
 
     my $datei = File::Spec->catfile($dir, 'tunnel.key');
 
+    # umask VOR dem open, nicht nur chmod danach. Zwischen open und chmod
+    # laege die Datei sonst mit den Rechten der geltenden umask offen - auf
+    # der Testmaschine gemessen: 0664, also gruppen- und weltlesbar. Auf einem
+    # LoxBerry laeuft der Webserver unter einem anderen Nutzer; dieses Fenster
+    # ist ein echter Lesezugriff auf den Tunnelschluessel, kein bloss
+    # theoretisches Wettrennen.
+    #
+    # Das chmod bleibt trotzdem stehen: Existiert die Datei schon (zweite
+    # Passwortvergabe), aendert open ihre Rechte nicht.
     my $altumask = umask(0077);
     my $ok = eval {
         open my $fh, '>', $datei or die "FM::TunnelPw: $datei nicht schreibbar: $!\n";
@@ -134,7 +199,7 @@ sub speichern {
         1;
     };
     my $fehler = $@;
-    umask($altumask);
+    umask($altumask);           # auch im Fehlerfall zurueckstellen
     die $fehler if !$ok;
 
     chmod(0600, $datei) == 1
@@ -142,6 +207,7 @@ sub speichern {
     return 1;
 }
 
+# Liefert K (Hex) oder undef, wenn noch kein Passwort vergeben wurde.
 sub laden {
     my ($dir) = @_;
     die "FM::TunnelPw: Verzeichnis fehlt\n" if !defined $dir || $dir eq '';
@@ -157,4 +223,3 @@ sub laden {
 }
 
 1;
-

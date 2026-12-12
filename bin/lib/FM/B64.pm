@@ -1,9 +1,8 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::B64;
+
+# base64url ohne Fuellzeichen (RFC 4648 §5). Das Format der Mini-Zertifikate
+# und aller Signaturfelder haengt daran, dass beide Sprachen hier byteweise
+# dasselbe tun - deshalb ist das eine eigene, getestete Einheit.
 
 use strict;
 use warnings;
@@ -33,4 +32,3 @@ sub b64u_decode {
 }
 
 1;
-

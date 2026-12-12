@@ -1,10 +1,30 @@
 <!--
-    LoxBerry SmartFleet Gateway
-    Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-    Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-    die diesem Programm beiliegen (LICENSE).
--->
+    LoxBerry SmartFleet Gateway - Reiter "Einstellungen".
 
+    ALLES AENDERBARE, UND ZWAR IMMER SICHTBAR - auch bevor der Standort
+    angemeldet ist. Ein Feld, das erst nach der Anmeldung auftaucht, laesst den
+    Betreiber raten, was ihn noch erwartet; und wer eine Einstellung sucht,
+    soll sie immer an derselben Stelle finden, nicht je nach Zustand woanders.
+
+    Die drei Aktionen, die ohne Anmeldung nicht gehen (Passwort setzen,
+    Verbindung pruefen, Abmelden), antworten mit einer Meldung statt still
+    nichts zu tun - siehe %BRAUCHT_ANMELDUNG in index.cgi. Ein Formular, das
+    man abschicken kann und das kommentarlos nichts tut, ist schlimmer als
+    eines, das fehlt: Beim einen sucht man den Fehler bei sich.
+
+    Der Reiter "Status" (index.html) zeigt nur an, diese Seite aendert.
+-->
+<!--
+    Zwei Klassen, die das Design System nicht mitbringt: ein Schild fuer den
+    Verbindungszustand und farbige Kaesten fuer "gut" und "schlecht". Das DS
+    kennt nur lb-callout-warning.
+
+    Die FARBEN kommen aus den DS-Tokens (--lb-success, --lb-danger), nicht aus
+    eigenen Werten: Sie folgen damit dem Hell/Dunkel-Umschalter und jeder
+    spaeteren Aenderung des Systems. Ein eigenes Gruen waere in einem dunklen
+    Thema falsch, und niemand wuesste, warum ausgerechnet dieses Plugin
+    daneben aussieht.
+-->
 <style>
 .fm-tag-ok, .fm-tag-weg {
     display: inline-block;
@@ -51,6 +71,10 @@
 
 <div class="lb-content">
 
+<!-- Der Verbindungszustand oben rechts, ueber allem: Er entscheidet, was auf
+     dieser Seite ueberhaupt geht. Wer sie oeffnet, soll ihn sehen, ohne zu
+     suchen. Farbe UND Wort - eine Farbe allein waere fuer jemanden mit
+     Rotgruenschwaeche keine Information. -->
 <div class="fm-zustand" style="display:flex; justify-content:flex-end; margin-bottom:var(--lb-space-sm,8px);">
   <span class="<TMPL_VAR ZUSTAND_KLASSE>"><TMPL_VAR ZUSTAND_TEXT></span>
 </div>
@@ -60,7 +84,24 @@
 
 <TMPL_IF NAME="FREIGEGEBEN">
 <TMPL_ELSE>
+  <!-- DIE PIN-ABFRAGE DES CORES, ZEICHENGETREU UEBERNOMMEN aus
+       templates/system/mqtt.html. Sie sieht auf jeder LoxBerry-Seite gleich
+       aus, und genau das ist ihr Wert: Wer sie kennt, weiss sofort, was hier
+       verlangt wird - und wem er sie gibt. Ein eigener Entwurf an dieser
+       Stelle waere fuer den Betreiber nicht wiederzuerkennen.
+       Auch die Texte kommen aus der Systemsprachdatei (SECUREPIN.*,
+       COMMON.*), nicht aus unserer eigenen.
 
+       Auch das Verhalten ist uebernommen: Eine schon eingegebene PIN steht
+       im sessionStorage unter demselben Schluessel wie beim Core
+       ("securePIN"). Wer sie auf einer Systemseite eingegeben hat, muss sie
+       hier nicht noch einmal tippen - und umgekehrt.
+
+       EIN UNTERSCHIED BLEIBT: Beim Core steht der Inhalt der Seite schon da
+       und JavaScript blendet nur diesen Block darueber. Hier liefert der
+       Server die Einstellungen gar nicht erst aus, solange keine Freigabe
+       vorliegt. Das Verbergen unten ist deshalb reine Optik gegen das
+       Aufblitzen - keine Sperre. -->
   <center id="securepin_block">
   <div class="path" style="width:300px">
     <p><center><TMPL_VAR SECUREPIN.ENTER_SECUREPIN></center></p>
@@ -87,6 +128,14 @@
   </center>
 
   <script>
+  // SOFORT, NICHT ERST AM SEITENENDE: Liegt eine PIN im sessionStorage, soll
+  // die Abfrage gar nicht erst aufblitzen. Dieses Stueck laeuft synchron an
+  // Ort und Stelle, noch bevor der Browser den Block gezeichnet hat.
+  //
+  // Verborgen wird nur die Anzeige. Freigegeben ist damit nichts: Der Schein
+  // kommt weiterhin vom Server, und ohne ihn liefert er die Einstellungen
+  // nicht aus. Ist JavaScript aus, bleibt der Block sichtbar und die PIN wird
+  // von Hand eingegeben - dann gibt es auch nichts zu verbergen.
   (function () {
       var gespeichert = null;
       try { gespeichert = sessionStorage.getItem("securePIN"); } catch (e) { }
@@ -96,11 +145,15 @@
       if (feld)  { feld.value = gespeichert; }
       if (block) { block.style.visibility = "hidden"; }
   })();
-</script>
+  </script>
 </TMPL_IF>
 
 <TMPL_IF NAME="FREIGEGEBEN">
 
+<!-- Anmeldung. Der Bereitstellungscode ist der einzige Weg hinein: eine
+     Zeichenkette FM1-..., die der Partner in seiner Server-Oberflaeche
+     erzeugt. Sie traegt Server-URL, Einmal-Token und den Fingerabdruck der
+     Serverkette - deshalb genuegt sie allein. -->
 <div class="lb-section-title" id="verbindung"><TMPL_VAR FM.ENROLL_TITEL></div>
 
 <TMPL_IF NAME="MELDUNG_VERBINDUNG_DA">
@@ -111,8 +164,12 @@
   </TMPL_IF>
 </TMPL_IF>
 
-<TMPL_IF NAME="ANGEMELDET">
 
+
+<TMPL_IF NAME="ANGEMELDET">
+  <!-- Gruen: Das ist der Zustand, den der Betreiber sehen will. Er steht hier
+       gross statt in einer Zeile Fliesstext, weil er die Antwort auf die
+       haeufigste Frage ist ("laeuft das ueberhaupt?"). -->
   <div class="lb-callout lb-callout-success">
     <div class="lb-callout-title"><TMPL_VAR FM.ENROLL_SCHON_ANGEMELDET> <TMPL_VAR PARTNER_NAME>. <TMPL_VAR FM.LABEL_STANDORT>: <TMPL_VAR SITE_NAME></div>
   </div>
@@ -133,6 +190,11 @@
   </form>
 </TMPL_IF>
 
+<!-- Der lokale Riegel (Spec 4.3, Stufe 1): die dritte der drei Bedingungen,
+     und die einzige, die beim Betreiber des LoxBerry liegt. Wer keinen
+     Support wuenscht, sperrt ihn - dann hilft dem Partner auch ein richtiges
+     Passwort nichts. Laesst sich schon vor der Anmeldung setzen: Es ist eine
+     lokale Entscheidung, und eine spaetere Anmeldung ruehrt sie nicht an. -->
 <div class="lb-section-title" id="fernwartung"><TMPL_VAR FM.ZUGRIFF_TITEL></div>
 
 <TMPL_IF NAME="MELDUNG_FERNWARTUNG_DA">
@@ -143,6 +205,15 @@
   </TMPL_IF>
 </TMPL_IF>
 
+
+<!-- Ein Umschalter, kein Knopf: Der Zustand IST die Anzeige. Ein Knopf
+     "Sperren" laesst offen, ob damit der aktuelle Zustand gemeint ist oder
+     das, was nach dem Klick gilt - beim Umschalter sieht man beides auf
+     einmal. Muster aus templates/system/remote.html des Cores.
+
+     Ohne JavaScript wuerde ein Umschalter nichts senden, deshalb schickt er
+     sein Formular selbst ab. Wer JavaScript abgeschaltet hat, sieht den
+     Zustand trotzdem richtig und benutzt den Knopf daneben. -->
 <form method="post" action="index.cgi" id="fm-zugriff-form">
   <input type="hidden" name="form" value="settings">
   <input type="hidden" name="schein" value="<TMPL_VAR SCHEIN>">
@@ -170,6 +241,13 @@
   </noscript>
 </form>
 
+<!-- Das Passwort gehoert HIERHER, nicht in einen eigenen Abschnitt: Es ist
+     die zweite der beiden Bedingungen, die zusammen die Fernwartung
+     ausmachen - der Riegel oben und dieses Passwort. Getrennt liessen sie
+     offen, dass beide noetig sind.
+
+     Ist der Riegel zu, ist auch das Feld gesperrt: Dann gibt es nichts zu
+     vergeben. -->
 <TMPL_IF NAME="MELDUNG_PASSWORT_DA">
   <TMPL_IF NAME="MELDUNG_PASSWORT_OK">
     <div class="lb-callout fm-popup-quelle" data-fm-ok="1"><p><TMPL_VAR MELDUNG_PASSWORT_TEXT></p></div>
@@ -178,6 +256,10 @@
   </TMPL_IF>
 </TMPL_IF>
 
+<!-- Kein "ein Passwort ist vergeben" mehr: Das sagen die Sternchen im Feld
+     bereits, und zweimal dasselbe liest niemand. Der umgekehrte Fall braucht
+     dagegen einen deutlichen Hinweis - ein leeres Feld allein sagt nicht,
+     dass ohne Passwort gar keine Fernwartung moeglich ist. -->
 <TMPL_IF NAME="TUNNEL_GESETZT">
 <TMPL_ELSE>
   <TMPL_IF NAME="ANGEMELDET">
@@ -204,6 +286,11 @@
   </div>
 </form>
 
+<!-- Passwort-Tresor: Zustimmung, Widerruf, Schluessel zuruecksetzen.
+     Steht wie alle Einstellungen hinter der Freigabe (SecurePIN). Die Statuszeile
+     zeigt nur, ob die Zustimmung gilt - das Popup mit dem Risikohinweis
+     oeffnet der Knopf "Aktivieren". Ob Haken und Textversion stimmen,
+     prueft der Server erneut; der deaktivierte Knopf ist nur Bequemlichkeit. -->
 <div class="lb-section-title" id="tresor"><TMPL_VAR FM.VAULT_TITEL></div>
 
 <TMPL_IF NAME="MELDUNG_TRESOR_DA">
@@ -323,7 +410,11 @@
     </div>
   </div>
   <div class="lb-form-help hint"><TMPL_VAR FM.HINWEIS_WIEDERHERSTELLUNG></div>
-
+  <!-- BEWUSST LEER, keine Vorbelegung: Das Eigenbackup ist mit dem Passwort
+       eines Miniservers verschluesselt, und das Hauptszenario ist ein
+       Ersatzgeraet - dort gibt es nichts vorzubelegen. Auf dem
+       Originalgeraet waere eine Vorbelegung die Anzeige des
+       Miniserver-Passworts im Klartext. -->
   <div class="lb-form-row">
     <label class="lb-form-label" for="wiederherstellung_passwort"><TMPL_VAR FM.LABEL_WIEDERHERSTELLUNG_PASSWORT></label>
     <div class="lb-form-field">
@@ -346,6 +437,14 @@
   </TMPL_IF>
 </TMPL_IF>
 
+<!-- KEIN EINGABEFELD MEHR, nur noch die Anzeige. Wie oft gesammelt wird,
+     bestimmt der Server - hier stand einmal ein Feld, mit dem der Kunde es
+     lokal heruntersetzen konnte. Ein Standort, der jede Minute statt alle
+     fuenf sammelt, schickt die fuenffache Datenmenge, und der Partner saehe
+     in seiner Oberflaeche weiterhin den Wert, den er selbst gesetzt hat.
+
+     Angezeigt wird der Wert trotzdem: Wer vor dem Geraet steht, soll wissen,
+     woran er ist - er kann es nur nicht aendern. -->
 <div class="lb-form-row">
   <div class="lb-form-label"><TMPL_VAR FM.LABEL_INTERVAL></div>
   <div class="lb-form-field">
@@ -354,6 +453,11 @@
 </div>
 <div class="lb-form-help hint"><TMPL_VAR FM.HINWEIS_INTERVAL></div>
 
+<!-- Miniserver-Auswahl (Spec 2026-10-06-mehrere-geraete, Variante A):
+     ein Schalter je Miniserver aus der LoxBerry-Konfiguration. Gespeichert
+     wird, was AUS ist - ein spaeter angelegter Miniserver ist automatisch
+     dabei. Ueber Cloud DNS angebundene sind gesperrt: sie werden nie
+     uebertragen. -->
 <div class="lb-section-title" id="miniserver"><TMPL_VAR FM.MINISERVER_TITEL></div>
 
 <TMPL_IF NAME="MELDUNG_MINISERVER_DA">
@@ -410,6 +514,14 @@
   <button type="button" class="lb-btn" id="fm-test-knopf" <TMPL_VAR NUR_MIT_SERVER>><TMPL_VAR FM.BTN_PRUEFEN></button>
 </div>
 
+<!-- Das Fenster fuer den Test.
+     Es zeigt MIT, waehrend der Test laeuft, statt am Ende einen Block Text:
+     Ein Poll dauert je nach Netz ein paar Sekunden, und in dieser Zeit soll
+     sichtbar sein, dass etwas geschieht - und woran es haengt, wenn es
+     haengt. Dasselbe steht danach auch im Protokoll unter "Protokolle".
+
+     Vorgeblendet und ohne aria-Aufwand: Es ist ein Ausgabefenster mit einem
+     Schliessen-Knopf, keine eigene Anwendung. -->
 <div id="fm-test-fenster" role="dialog" aria-modal="true" aria-labelledby="fm-test-titel"
      style="display:none; position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.5); align-items:center; justify-content:center;">
   <div style="background:var(--lb-surface,#fff); color:var(--lb-text,#222); border-radius:var(--lb-radius,6px); box-shadow:0 8px 32px rgba(0,0,0,.3); width:min(680px,92vw); max-height:82vh; display:flex; flex-direction:column;">
@@ -421,6 +533,10 @@
   </div>
 </div>
 
+<!-- Ergebnis-Popup fuer die sieben Aktionen mit eigener Meldung (siehe
+     .fm-popup-quelle weiter oben und zeigePopup() weiter unten). lb-modal ist
+     die Popup-Komponente des Design Systems, dasselbe Muster wie das
+     Testmail-Fenster in templates/system/mailserver.html des Cores. -->
 <dialog id="fm-popup" class="lb-modal" style="max-width:min(480px,92vw);"
         data-titel-erfolg="<TMPL_VAR FM.POPUP_TITEL_ERFOLG>" data-titel-fehler="<TMPL_VAR FM.POPUP_TITEL_FEHLER>">
   <div class="lb-modal-header" style="display:flex; justify-content:space-between; align-items:center;">
@@ -450,11 +566,15 @@
   <input type="hidden" name="form" value="settings">
   <input type="hidden" name="schein" value="<TMPL_VAR SCHEIN>">
   <div class="lb-actions">
-
+    <!-- type=button: Der Knopf sendet NICHT selbst. Erst die Rueckfrage
+         schickt das Formular ab - was sich nicht zuruecknehmen laesst,
+         darf nicht an einem einzelnen Klick haengen. -->
     <button type="button" class="lb-btn" id="fm-trennen-knopf" <TMPL_VAR NUR_MIT_SERVER>><TMPL_VAR FM.BTN_ABMELDEN></button>
   </div>
   <noscript>
-
+    <!-- Ohne JavaScript oeffnet sich keine Rueckfrage - dann waere der Knopf
+         oben tot. Hier sendet er unmittelbar; die Warnung steht als Text
+         daneben, damit auch dieser Weg nicht ueberrascht. -->
     <div class="lb-actions">
       <button type="submit" class="lb-btn" name="aktion" value="abmelden"><TMPL_VAR FM.BTN_ABMELDEN></button>
     </div>
@@ -462,6 +582,9 @@
   </noscript>
 </form>
 
+<!-- Die Rueckfrage vor dem Trennen. Rot, weil sich nichts davon zurueckholen
+     laesst: Der private Schluessel dieses Standorts wird geloescht, und ohne
+     neuen Verbindungscode kommt der LoxBerry nicht zurueck in die Flotte. -->
 <div id="fm-trennen-fenster" role="dialog" aria-modal="true" aria-labelledby="fm-trennen-titel"
      style="display:none; position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.5); align-items:center; justify-content:center;">
   <div style="background:var(--lb-surface,#fff); color:var(--lb-text,#222); border-radius:var(--lb-radius,6px); box-shadow:0 8px 32px rgba(0,0,0,.3); width:min(560px,92vw); border-top:6px solid var(--lb-danger,#c62828);">
@@ -477,12 +600,27 @@
   </div>
 </div>
 
+
 </TMPL_IF>
 
 <script>
 (function () {
     "use strict";
 
+    // ---------------------------------------------------------------------
+    // SecurePIN: die Einstellungen freischalten
+    //
+    // Der Server prueft die PIN und stellt einen kurzlebigen Freigabeschein
+    // aus. Danach wird die Seite MIT dem Schein neu geholt - erst dann
+    // liefert der Server die Einstellungen ueberhaupt aus.
+    //
+    // Der Schein wandert in der Adresse mit, nicht die PIN: Die verlaesst das
+    // Eingabefeld nie und steht nirgends in der Chronik.
+    // ---------------------------------------------------------------------
+    // Eine PIN, die schon einmal gestimmt hat, liegt im sessionStorage -
+    // unter demselben Schluessel wie beim Core ("securePIN"), damit beide
+    // Seiten voneinander wissen. Sie gilt fuer diesen Browser-Tab und ist mit
+    // seinem Schliessen weg.
     var SPEICHER = "securePIN";
 
     function pinLesen() {
@@ -508,6 +646,9 @@
             hint.style.color = farbe;
         }
         function zeigen() {
+            // Der Block ist nur beim automatischen Versuch verborgen. Geht der
+            // schief, muss die Abfrage sichtbar werden - sonst staende der
+            // Betreiber vor einer Seite, die nichts anzeigt und nichts sagt.
             if (block) { block.style.visibility = ""; }
         }
 
@@ -518,22 +659,38 @@
         daten.append("ajax", "pin");
         daten.append("secpin", feld.value);
 
+        // Die PIN geht im Rumpf, nie in der Adresse: Dort staende sie in der
+        // Chronik des Browsers und im Zugriffsprotokoll des Webservers. Der
+        // Freigabeschein darf dorthin, die PIN nicht.
         fetch("index.cgi", { method: "POST", body: daten, credentials: "same-origin" })
             .then(function (a) { return a.json(); })
             .then(function (j) {
                 if (j && j.ok && j.schein) {
                     pinMerken(feld.value);
+                    // replace, nicht href: So entsteht KEIN Chronikeintrag mit
+                    // dem Freigabeschein darin, und "Zurueck" fuehrt nicht auf
+                    // eine Adresse, die eine abgelaufene Freigabe mitschleppt.
                     location.replace("index.cgi?form=settings&schein=" + encodeURIComponent(j.schein));
                     return;
                 }
 
+                // FEHLGESCHLAGEN - UND DIE GESPEICHERTE PIN FLIEGT RAUS.
+                // Der Core zaehlt Fehlversuche mit und sperrt nach fuenf. Ein
+                // automatischer Versuch bei jedem Seitenaufruf mit einer PIN,
+                // die nicht mehr stimmt, haette den Betreiber nach dem
+                // fuenften Aufruf ausgesperrt - ohne dass er je etwas getippt
+                // haette.
                 pinVergessen();
                 feld.value = "";
                 if (knopf) { knopf.disabled = false; }
                 zeigen();
+                // Gesperrt und falsch sind zwei verschiedene Nachrichten - wer
+                // bei einer Sperre "PIN falsch" liest, tippt weiter.
                 melden(hint ? (j && j.gesperrt ? hint.dataset.locked : hint.dataset.wrong) : "", "red");
             })
             .catch(function () {
+                // Netzfehler: Die PIN kann richtig gewesen sein, also bleibt
+                // sie stehen. Nur der Versuch ist gescheitert.
                 if (knopf) { knopf.disabled = false; }
                 zeigen();
                 melden(hint ? hint.dataset.generic : "", "red");
@@ -545,10 +702,15 @@
         if (ziel) { pinPruefen(); }
     });
 
+    // Beim Laden: Steht eine PIN im Speicher, wird sie sofort probiert - das
+    // Feld hat sie schon (das kleine Skript direkt am Block). Genau das macht
+    // die Abfrage auf einer Seite, deren PIN in diesem Tab schon stimmte,
+    // unsichtbar.
     if (document.getElementById("securepin") && pinLesen()) {
         pinPruefen();
     }
 
+    // Eingabetaste im PIN-Feld
     document.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && e.target && e.target.id === "securepin") {
             e.preventDefault();
@@ -557,6 +719,13 @@
         }
     });
 
+    // ---------------------------------------------------------------------
+    // Passwort-Tresor: Popups oeffnen, Haken schaltet "Zustimmen" frei
+    //
+    // Am Dokument, nicht an den Knoepfen: Nach einem Austausch der Karte sind
+    // es andere Elemente. Die Freischaltung ist reine Bequemlichkeit - der
+    // Server prueft Haken und Textversion selbst.
+    // ---------------------------------------------------------------------
     document.addEventListener("click", function (e) {
         var ziel = e.target.closest
                  ? e.target.closest("#fm-vault-knopf, #fm-vault-abbrechen, #fm-vault-pin-knopf, #fm-vault-pin-nein, #fm-vault-widerruf-knopf, #fm-vault-widerruf-nein")
@@ -586,6 +755,13 @@
         if (zust) { zust.disabled = !e.target.checked; }
     });
 
+    // ---------------------------------------------------------------------
+    // Trennen: erst fragen
+    //
+    // Der Knopf sendet nicht selbst (type=button). Erst das "Ja" im Fenster
+    // schickt das Formular ab - und zwar ueber den normalen Weg, damit die
+    // Antwort wie bei jeder anderen Aktion eingesetzt wird.
+    // ---------------------------------------------------------------------
     document.addEventListener("click", function (e) {
         var ziel = e.target.closest
                  ? e.target.closest("#fm-trennen-knopf, #fm-trennen-ja, #fm-trennen-nein")
@@ -598,7 +774,7 @@
             if (ziel.disabled) { return; }
             fenster.style.display = "flex";
             var nein = document.getElementById("fm-trennen-nein");
-            if (nein) { nein.focus(); }
+            if (nein) { nein.focus(); }   // die harmlose Wahl ist vorbelegt
             return;
         }
         fenster.style.display = "none";
@@ -617,6 +793,14 @@
         if (e.key === "Escape" && f && f.style.display !== "none") { f.style.display = "none"; }
     });
 
+    // ---------------------------------------------------------------------
+    // Sternchen verschwinden beim Hineinklicken
+    //
+    // Sie sind eine Anzeige ("ein Passwort ist gesetzt"), kein Inhalt - das
+    // echte Passwort steht nirgends, gespeichert ist nur der daraus
+    // abgeleitete Schluessel. Wer ins Feld klickt, will tippen; er soll
+    // nicht erst eine Reihe Sterne loeschen muessen.
+    // ---------------------------------------------------------------------
     document.addEventListener("focusin", function (e) {
         var feld = e.target;
         if (feld && feld.id === "tp_pw" && /^\*+$/.test(feld.value)) {
@@ -624,6 +808,18 @@
         }
     });
 
+    // ---------------------------------------------------------------------
+    // Der Umschalter fuer die Fernwartung - sofort, ohne Neuaufbau
+    //
+    // Er aendert genau ein Feld in einer Datei. Die Seite dafuer komplett neu
+    // erzeugen zu lassen kostete rund eine Sekunde: Dabei wird auch die
+    // Ordnerauswahl neu gebaut, und die holt ihre Liste per HTTP vom eigenen
+    // Webserver. Bei einem Schalter, der sich sofort bewegt, wirkt diese
+    // Sekunde wie ein Fehler.
+    //
+    // Deshalb: Die abhaengigen Felder werden SOFORT gesperrt oder
+    // freigegeben, und das Speichern laeuft daneben. Kommt es durch, ist
+    // ohnehin schon alles richtig; scheitert es, geht der Schalter zurueck.
     var riegelLaeuft = null;
 
     window.fmRiegel = function (schalter) {
@@ -632,9 +828,22 @@
 
         riegelAnzeigen(an);
 
+        // Eine noch laufende Anfrage abbrechen: Wer zweimal schnell klickt,
+        // soll das Ergebnis des ZWEITEN Klicks sehen, nicht das des ersten,
+        // das zufaellig spaeter ankommt.
         if (riegelLaeuft) { riegelLaeuft.abort(); }
         riegelLaeuft = new AbortController();
 
+        // set, NICHT append. Das Formular traegt bereits ein verstecktes
+        // aktion-Feld - es ist der Weg ohne JavaScript, wo der Knopf unten
+        // im noscript-Block sendet. Mit append stuenden danach ZWEI Werte
+        // namens "aktion" im Rumpf, und CGI->Vars verbindet mehrfache Werte
+        // mit einem NUL-Byte: Der Server bekaeme
+        // "tunnel_erlaubt_aus\0tunnel_erlaubt_ein", trifft damit auf keine
+        // bekannte Aktion und tut still gar nichts.
+        //
+        // Sichtbar war das nur indirekt: Der Schalter sprang beim naechsten
+        // Neuzeichnen der Karte zurueck, weil gespeichert nie etwas wurde.
         var daten = new FormData(form);
         daten.set("aktion", an ? "tunnel_erlaubt_ein" : "tunnel_erlaubt_aus");
 
@@ -651,6 +860,10 @@
         });
     };
 
+    // Was am Riegel haengt: das Passwort. Ist er zu, gibt es nichts zu
+    // vergeben. Die Regel steht hier UND im Perl-Code - hier fuer die
+    // sofortige Anzeige, dort fuer den naechsten Seitenaufbau und gegen eine
+    // Anfrage, die von Hand geschickt wird.
     function riegelAnzeigen(an) {
         var stuecke = [document.getElementById("tp_pw")];
         var knoepfe = document.querySelectorAll("[name=aktion][value=vorschlag], [name=aktion][value=setzen]");
@@ -662,9 +875,27 @@
         if (text) { text.textContent = an ? text.dataset.an : text.dataset.aus; }
     }
 
+    // ---------------------------------------------------------------------
+    // Speichern ohne Neuladen
+    //
+    // Vorher wurde das Formular normal abgeschickt: Der Browser lud die Seite
+    // neu, zeigte sie oben an, und ein Skript scrollte danach zurueck. Genau
+    // dieses Nachscrollen war das sichtbare Zucken - es kann gar nicht anders
+    // aussehen, denn es geschieht NACH dem Rendern.
+    //
+    // Jetzt geht der Inhalt per fetch raus, und nur die Karte im Dokument
+    // wird ausgetauscht. Die Seite bleibt stehen, wo sie steht: Es gibt
+    // nichts zurueckzuscrollen, weil nie gesprungen wurde.
+    //
+    // Ohne JavaScript senden die Formulare weiterhin normal - dann laedt die
+    // Seite neu und beginnt oben. Vollstaendig bedienbar, nur weniger ruhig.
+    // ---------------------------------------------------------------------
     function austauschen(html) {
         var neu = new DOMParser().parseFromString(html, "text/html");
 
+        // Die beiden Teile, die sich aendern koennen: das Zustandsschild oben
+        // und die Karte mit allem Inhalt. Der Rest der Seite (Kopf, Reiter,
+        // Fuss) bleibt unberuehrt - er kommt ohnehin unveraendert zurueck.
         var paare = [[".fm-zustand", ".fm-zustand"], [".lb-card", ".lb-card"]];
         for (var i = 0; i < paare.length; i++) {
             var alt = document.querySelector(paare[i][0]);
@@ -675,6 +906,30 @@
         zeigePopups();
     }
 
+    // ---------------------------------------------------------------------
+    // Popup fuer das Ergebnis einer Aktion - zusaetzlich zum Kasten im
+    // Formular selbst (der bleibt, als Nachlesehilfe an Ort und Stelle).
+    //
+    // lb-modal ist die Popup-Komponente des Design Systems (natives <dialog>,
+    // components.css) - dasselbe Muster wie das Testmail-Fenster in
+    // templates/system/mailserver.html des Cores: showModal()/close(), groß,
+    // bildschirmmittig, eigener Hintergrund-Abdunkler (::backdrop). Es
+    // verschwindet nur ueber den Schliessen-Knopf (oder Esc) - KEIN
+    // Selbst-Zuklappen nach einer Frist, das ginge bei einer laengeren
+    // Fehlermeldung (enroll_fehlertext()) zu schnell vorbei.
+    //
+    // .fm-popup-quelle steht NUR an den sieben MELDUNG_<ORT>-Kaesten dieser
+    // Seite, NICHT an Dauerzustaenden wie "Tunnel offen" oder
+    // "nicht angemeldet" - sonst poppte bei jedem Laden der Seite eine
+    // Meldung auf, die gar keine Reaktion auf einen gerade ausgefuehrten
+    // Klick ist.
+    //
+    // data-fm-popup-gezeigt verhindert ein zweites Popup fuer denselben
+    // Kasten, falls zeigePopups() mehrfach laeuft (Seitenaufbau UND ein
+    // Austausch kurz danach). Es kann ohnehin immer nur eine Aktion je
+    // Seitenaufbau eine Meldung hinterlassen - die Schleife bricht deshalb
+    // nach dem ersten Fund ab, statt mehrere <dialog>-Aufrufe zu ueberlagern.
+    // ---------------------------------------------------------------------
     function zeigePopups() {
         var quellen = document.querySelectorAll(".fm-popup-quelle");
         for (var i = 0; i < quellen.length; i++) {
@@ -701,6 +956,10 @@
         dialog.showModal();
     }
 
+    // Ein per innerHTML/replaceWith eingesetztes <script> fuehrt der Browser
+    // NICHT aus. Das betrifft hier nur den Storage-Waehler, der sich selbst
+    // fuellt - ohne diesen Schritt bliebe seine Auswahl nach dem Speichern
+    // leer und der Betreiber haette den Eindruck, sie sei verlorengegangen.
     function skripteNachziehen() {
         var karte = document.querySelector(".lb-card");
         if (!karte) { return; }
@@ -713,19 +972,33 @@
         }
     }
 
+    // Delegation am Dokument, nicht am einzelnen Formular: Nach dem Austausch
+    // sind die Formulare andere Elemente - ein Handler an ihnen waere weg.
     var laufend = null;
 
     document.addEventListener("submit", function (e) {
         var form = e.target;
         if (!form || form.tagName !== "FORM") { return; }
+        // Nur unsere eigenen Formulare. Fremde (etwa aus dem Storage-Waehler)
+        // sollen ihren gewohnten Weg gehen.
         if (!form.closest(".lb-card")) { return; }
 
         e.preventDefault();
 
         var daten = new FormData(form);
+        // Ein FormData nimmt den Knopf, mit dem gesendet wurde, NICHT auf -
+        // und genau der traegt hier die Aktion ("aktion=setzen"). Ohne diese
+        // Zeile kaeme beim Server ein Aufruf ohne Aktion an, und es geschaehe
+        // schlicht nichts.
         var knopf = e.submitter;
+        // Auch hier set: Traegt das Formular schon ein verstecktes Feld
+        // desselben Namens, kaeme es sonst doppelt an - und der Server
+        // bekaeme zwei mit NUL verbundene Werte statt einer Aktion.
         if (knopf && knopf.name) { daten.set(knopf.name, knopf.value); }
 
+        // Eine noch laufende Anfrage abbrechen - sonst ueberschreibt eine
+        // spaet eintreffende alte Antwort das Ergebnis der neuen, und die
+        // Seite zeigt einen Stand, den es nie gab.
         if (laufend) { laufend.abort(); }
         laufend = new AbortController();
 
@@ -734,12 +1007,33 @@
             method: "POST",
             body: daten,
             credentials: "same-origin",
+            // Damit der Server weiss, dass er NICHT umleiten soll: Diese
+            // Anfrage aendert die Chronik nicht, ein 303 waere hier nur ein
+            // ueberfluessiger zweiter Aufruf.
             headers: { "X-FM-Fetch": "1" }
         })
             .then(function (a) { return a.text(); })
             .then(function (antwort) {
                 laufend = null;
 
+                // KOPPELN UND TRENNEN AENDERN DIE GANZE SEITE, nicht ein Feld:
+                // Alle Formulare werden freigeschaltet oder gesperrt, der
+                // Standortname erscheint, die Backup-Ablage wird vorbelegt und
+                // ihr Verzeichnis angelegt, das Zustandsschild oben wechselt.
+                // Dafuer reicht der Austausch der Karte nicht - der
+                // Storage-Waehler etwa baut sich aus einem eigenen Skript auf
+                // und kennt den frisch gesetzten Pfad noch nicht.
+                //
+                // Der fetch-Weg gibt es hier also bewusst auf. Er wurde gegen
+                // das Zucken bei KLEINEN Aenderungen gebaut; bei einem
+                // Zustandswechsel ist ein sauberer Neuaufbau das Richtige.
+                //
+                // "antwort" ist hier KEIN HTML mehr, sondern die kleine JSON-
+                // Antwort des Servers (mo/mk/ms - siehe der eigene Zweig in
+                // index.cgi dafuer): Fruehere Fassung warf sie ungelesen weg
+                // und baute die Zieladresse selbst, ohne die Meldung zu
+                // kennen - weder ein Fehlschlag noch ein Erfolg der Kopplung
+                // kam dadurch je beim Betreiber an.
                 var was = daten.get("aktion");
                 if (was === "enroll" || was === "abmelden") {
                     var ziel = "index.cgi?form=settings&schein="
@@ -752,6 +1046,8 @@
                                  +  "&ms=" + encodeURIComponent(m.ms || "");
                         }
                     } catch (fehler) {
+                        // Kein verwertbares JSON - lieber ohne Meldung neu
+                        // laden als gar nicht.
                     }
                     location.replace(ziel);
                     return;
@@ -761,10 +1057,18 @@
             })
             .catch(function (f) {
                 if (f && f.name === "AbortError") { return; }
+                // Geht der Weg ueber fetch schief, wird normal abgeschickt -
+                // lieber ein Neuladen als ein Knopf, der nichts tut.
                 form.submit();
             });
     });
 
+    // ---------------------------------------------------------------------
+    // Das Fenster fuer den Verbindungstest
+    //
+    // Am Dokument statt am Knopf, aus demselben Grund: Nach einem Austausch
+    // ist der Knopf ein anderes Element.
+    // ---------------------------------------------------------------------
     document.addEventListener("click", function (e) {
         var ziel = e.target.closest ? e.target.closest("#fm-test-knopf, #fm-test-schliessen") : null;
         if (!ziel) { return; }
@@ -779,6 +1083,17 @@
         ausgabe.textContent = "";
         fenster.style.display = "flex";
 
+        // Der Test laeuft als Datenstrom: Jede Zeile erscheint, sobald sie da
+        // ist. Ohne das Mitlesen saehe man mehrere Sekunden nichts und danach
+        // alles auf einmal - und wuesste bei einem Haenger nicht, wie weit es
+        // gekommen war.
+        // DER FREIGABESCHEIN MUSS MIT. Der Test zeigt Serveradresse und
+        // Zertifikatsdaten - der Server verlangt dafuer dieselbe Freigabe wie
+        // fuer die Einstellungen. Frueher stand der Schein in der Adresse der
+        // Seite und kam von dort mit; seit die PIN im sessionStorage liegt und
+        // die Seite mit location.replace geholt wird, ist das nicht mehr
+        // verlaesslich. Er wird deshalb aus einem der Formulare gelesen - dort
+        // steht er als verstecktes Feld.
         var schein = (document.querySelector("input[name=schein]") || {}).value || "";
 
         fetch("index.cgi?ajax=pruefen&schein=" + encodeURIComponent(schein),
@@ -812,6 +1127,9 @@
         }
     });
 
+    // Meldung aus einem gerade fertig geladenen Seitenaufbau - deckt sowohl
+    // den normalen Aufruf als auch die Rueckkehr von enroll/abmelden ab
+    // (beide laden die Seite komplett neu, siehe der fetch-Handler oben).
     zeigePopups();
 })();
 </script>

@@ -1,13 +1,19 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Backup::Sfx1;
+#
+# Spricht mit bin/fm_sfx1.php (Spec 2026-10-21-backup-tresor, 4.1): der
+# Helfer erzeugt den Dateischluessel K, verschluesselt das Backup Segment fuer
+# Segment im Format SFX1 und versiegelt K fuer den Passwort Tresor. K kennt
+# nur der Helfer - dieses Modul sieht Kopf, Segmente und Siegel.
+#
+# Anfrage und Antwort wechseln sich strikt ab (siehe Kopf von fm_sfx1.php):
+# der Helfer antwortet erst, wenn die Anfrage vollstaendig gelesen ist, und
+# liest erst danach die naechste. So kann keine Seite blockieren, weil die
+# andere ihre Pipe nicht leert.
 use strict;
 use warnings;
 use IPC::Open2 ();
 
+# Gibt es php mit sodium und openssl, und den Helfer? Wirft nie.
 sub verfuegbar {
     my ($helfer) = @_;
     return 0 if !defined $helfer || !-r $helfer;
@@ -75,6 +81,7 @@ sub _anfrage {
     return $z->_antwort;
 }
 
+# Der SFX1-Kopf (25 Byte), der vor den Segmenten steht.
 sub kopf { return $_[0]{kopf} }
 
 sub segment {
@@ -82,12 +89,14 @@ sub segment {
     return $z->_anfrage($ende ? 'E' : 'S', $klar);
 }
 
+# Der 7z-Startkopf, mit K verschluesselt und an diesen SFX1-Kopf gebunden.
 sub startkopf {
     my ($z, $k32) = @_;
     die "FM::Backup::Sfx1: Startkopf nicht 32 Byte\n" if length($k32) != 32;
     return $z->_anfrage('K', $k32);
 }
 
+# K, versiegelt fuer enc_pub (32 Byte roh); base64url.
 sub siegel {
     my ($z, $pub) = @_;
     return $z->_anfrage('V', $pub);
@@ -111,4 +120,3 @@ sub DESTROY {
 }
 
 1;
-

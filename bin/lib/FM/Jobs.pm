@@ -1,9 +1,15 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Jobs;
+
+# Auftragsschleife des Agents.
+#
+# Herausgezogen aus fm_sync.pl, damit sie ohne Netzwerk und ohne die dort
+# definierte %HANDLER-Allowlist testbar ist: der Aufrufer liefert Auftragsliste
+# und Handler-Hash, run_jobs liefert die Quittungsliste zurueck.
+#
+# Jeder Handler laeuft unter eval. Ein sterbender Handler darf weder den
+# gesamten Lauf abbrechen noch die Quittungen der bereits erledigten
+# Auftraege verlieren - die uebrigen Auftraege in der Liste laufen weiter,
+# der sterbende wird schlicht als 'failed' quittiert.
 
 use strict;
 use warnings;
@@ -37,6 +43,9 @@ sub run_jobs {
     return \@acks;
 }
 
+# Quittung. Ein FM::Meldung als Ergebnis bringt Code und Werte mit (der
+# Server zeigt die Rueckmeldung dann in der Sprache des Betrachters),
+# result bleibt der deutsche Text.
 sub _ack {
     my ($id, $ok, $result) = @_;
     my $a = { job => $id, status => ($ok ? 'ok' : 'failed'), result => (defined $result ? "$result" : '') };
@@ -49,4 +58,3 @@ sub _ack {
 }
 
 1;
-

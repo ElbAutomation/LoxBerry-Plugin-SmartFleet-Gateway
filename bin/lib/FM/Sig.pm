@@ -1,9 +1,19 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Sig;
+
+# Request-Signatur auf Anwendungsebene.
+#
+# mTLS waere das Naheliegende, scheidet aber aus: auf Shared Hosting lassen
+# sich keine Client-Zertifikate konfigurieren. Also signiert der Agent jeden
+# Request selbst.
+#
+# Signiert werden genau fuenf Felder, durch \n getrennt:
+#   METHODE \n PFAD \n ZEIT \n NONCE \n sha256hex(rumpf)
+#
+# Der Rumpf geht als Hash ein, nicht als Ganzes: der Server muss ihn dann
+# nicht im Speicher halten, um die Signatur zu pruefen.
+#
+# Methode und Pfad sind mitsigniert. Ohne sie koennte ein Angreifer eine
+# abgefangene Signatur auf einen anderen Endpunkt richten.
 
 use strict;
 use warnings;
@@ -21,6 +31,8 @@ sub signing_string {
 }
 
 sub new_nonce {
+    # 16 Byte aus der besten verfuegbaren Quelle. /dev/urandom ist auf jedem
+    # LoxBerry da; der Rueckfall deckt Windows-Entwicklungsrechner ab.
     my $bytes;
     if (open my $fh, '<:raw', '/dev/urandom') {
         read $fh, $bytes, 16;
@@ -55,4 +67,3 @@ sub verify_response {
 }
 
 1;
-

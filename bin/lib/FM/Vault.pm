@@ -1,8 +1,3 @@
-# LoxBerry SmartFleet Gateway
-# Copyright (c) 2026 Michael Schlenstedt. Alle Rechte vorbehalten.
-# Nutzung, Weitergabe und Veraenderung nur nach den Lizenzbedingungen,
-# die diesem Programm beiliegen (LICENSE).
-
 package FM::Vault;
 use strict;
 use warnings;
@@ -23,6 +18,12 @@ sub _slurp { my ($p) = @_; open my $f, '<:raw', $p or die "FM::Vault: $p: $!\n";
 sub _spew  { my ($p, $d) = @_; open my $f, '>:raw', $p or die "FM::Vault: $p: $!\n"; print {$f} $d; close $f or die "FM::Vault: $p: $!\n"; return 1; }
 sub _run   { my (@c) = @_; return system(@c) == 0 ? 1 : 0; }
 
+# Startet einen Befehl, speist $eingabe ueber STDIN und liefert dessen STDOUT
+# (undef bei Fehler). Klartext und gemeinsames Geheimnis laufen so nur ueber
+# Pipes und nie ueber eine Datei. Die Nutzdaten sind klein (unter 1 KB, weit
+# unter der Pipe-Groesse): erst schreiben, Eingabe schliessen, dann lesen -
+# ohne Deadlock. Das Schluesselargument (-K) steht fuer die Dauer des Aufrufs
+# in der Prozessliste, wie beim vorbestehenden Passwortargument in FM::TunnelPw.
 sub _run_pipe {
     my ($eingabe, @c) = @_;
     my $aus;
@@ -109,6 +110,8 @@ use constant TEXT_VERSION => 1;
 
 sub _pfad { my ($dir, $name) = @_; return "$dir/$name"; }
 
+# Liefert (status, daten): 'fehlt' (Datei gibt es nicht), 'defekt' (Datei da,
+# aber leer, unlesbar oder kein JSON-Objekt) oder 'ok'.
 sub _laden {
     my ($pfad) = @_;
     return ('fehlt', undef) if !-e $pfad;
@@ -118,6 +121,16 @@ sub _laden {
     return ref($d) eq 'HASH' ? ('ok', $d) : ('defekt', undef);
 }
 
+# Sperre auf einer eigenen Sperrdatei (nicht auf den Datendateien, die per
+# rename ersetzt werden). Das Handle muss fuer die Dauer des Zyklus offen
+# bleiben; flock ist je Handle nicht wiedereintrittsfaehig, deshalb rufen
+# gesperrte Funktionen nur die internen Varianten ohne Sperre auf.
+#
+# DIE SPERRDATEI LIEGT IM LAUFZEITVERZEICHNIS (RAM), nicht neben den Daten:
+# Gemessen 2026-10-08 auf einem Raspberry - im Konfigurationsverzeichnis
+# entstand sie jede Minute neu und FM::Paths::uebernehmen() loeschte sie im
+# naechsten Skript wieder, zwei Schreibvorgaenge auf der SD-Karte je Minute.
+# Alle Prozesse leiten denselben Pfad aus demselben $dir ab.
 sub _sperre {
     my ($dir) = @_;
     my $lf = _pfad(FM::Paths::laufzeit($dir), 'vault.lock');
@@ -129,6 +142,15 @@ sub _sperre {
     return $fh;
 }
 
+# Atomar und nur fuer den Eigentuemer lesbar: umask vor dem Oeffnen,
+# temporaere Datei im selben Verzeichnis, dann rename.
+#
+# NUR BEI GEAENDERTEM INHALT. Die Dateien liegen im Konfigurationsverzeichnis
+# auf der SD-Karte, und info_pruefen() und bestaetigt() laufen bei jedem Poll:
+# gemessen 2026-10-08 an der Testmaschine wurden vault.json und
+# vault_korb.json jede Minute neu geschrieben, ohne dass sich etwas aenderte
+# - rund 2900 Schreibvorgaenge am Tag. Ins RAM gehoeren sie nicht, der Pin
+# des Tresorschluessels muss einen Neustart ueberleben.
 sub _speichern {
     my ($pfad, $daten) = @_;
     my $neu = JSON::PP->new->ascii->canonical->encode($daten);
@@ -150,6 +172,9 @@ sub _speichern {
     return 1;
 }
 
+# Liest den Korb. Mit $reparieren (nur innerhalb der Sperre) wird eine
+# defekte Datei nach vault_korb.json.defekt beiseitegelegt; ohne bleibt sie
+# unberuehrt. In beiden Faellen ist das Ergebnis dann ein leerer Korb.
 sub _korb {
     my ($dir, $reparieren) = @_;
     my $pfad = _pfad($dir, 'vault_korb.json');
@@ -160,6 +185,9 @@ sub _korb {
     }
     $k = {} if $st ne 'ok';
     $k->{eintraege} = {} if ref($k->{eintraege}) ne 'HASH';
+    # Merker (hashes) bedeuten seit Korbversion 2: "vom Server bestaetigt uebertragen".
+    # Vorher wurden sie schon beim Einreihen gesetzt - solche Merker sagen nichts
+    # darueber, ob je etwas angekommen ist, und werden verworfen (alles geht einmal neu).
     $k->{hashes}    = {} if ref($k->{hashes}) ne 'HASH' || !defined $k->{v} || $k->{v} !~ /^\d+$/ || $k->{v} < 2;
     $k->{widerruf}  = $k->{widerruf} ? 1 : 0;
     return $k;
@@ -167,6 +195,8 @@ sub _korb {
 
 sub _korb_speichern { my ($dir, $k) = @_; $k->{v} = 2; return _speichern(_pfad($dir, 'vault_korb.json'), $k); }
 
+# Nach einem neuen oder zurueckgesetzten Pin gehoert nichts mehr in den Korb, was fuer
+# den frueheren Tresor versiegelt oder als uebertragen gemerkt wurde. Unter der Sperre aufrufen.
 sub _korb_leeren {
     my ($dir) = @_;
     return 1 if !-e _pfad($dir, 'vault_korb.json');   # nichts da, nichts zu leeren (und keine Datei ohne Not anlegen)
@@ -176,6 +206,9 @@ sub _korb_leeren {
     return _korb_speichern($dir, $k);
 }
 
+# Rueckgabe: keiner | gepinnt | ok | identitaet_geaendert | signatur_ungueltig
+# | pin_defekt (vault.json existiert, ist aber unlesbar: nicht pinnen, nicht
+# ueberschreiben; pin_loeschen entfernt die Datei).
 sub info_pruefen {
     my ($dir, $site, $info) = @_;
     return 'keiner' if ref($info) ne 'HASH' || !length($info->{ident_pub} // '');
@@ -203,6 +236,8 @@ sub info_pruefen {
     return 'ok';
 }
 
+# Der gepinnte, gepruefte Schluessel des Tresors fuer die Backups (Spec
+# 2026-10-21-backup-tresor): { enc_pub, key_version } oder undef. Wirft nie.
 sub pin {
     my ($dir) = @_;
     my ($st, $p) = eval { _laden(_pfad($dir, 'vault.json')) };
@@ -225,6 +260,8 @@ sub optin_setzen {
     return _speichern(_pfad($dir, 'vault_optin.json'), { textversion => TEXT_VERSION, at => time() });
 }
 
+# Gueltig nur bei genau der aktuellen Textversion: ein geaenderter Text
+# verlangt neue Zustimmung, eine unbekannte (hoehere) ist ebenso nicht gedeckt.
 sub optin_gueltig {
     my ($dir) = @_;
     my ($st, $o) = _laden(_pfad($dir, 'vault_optin.json'));
@@ -245,6 +282,8 @@ sub optin_widerrufen {
     return 1;
 }
 
+# Zeitpunkt der Zustimmung (Epochensekunden) oder undef, wenn keine gueltige
+# Zustimmung vorliegt - fuer die Statuszeile der Oberflaeche.
 sub optin_zeit {
     my ($dir) = @_;
     return undef if !optin_gueltig($dir);
@@ -252,6 +291,10 @@ sub optin_zeit {
     return (defined $o->{at} && $o->{at} =~ /^\d+$/) ? $o->{at} + 0 : undef;
 }
 
+# Die Aktionen der Oberflaeche. Antwort: 'ok', 'haken_fehlt', 'fehler' oder
+# 'unbekannt'. Haken und Textversion werden HIER geprueft, nicht im Browser:
+# ein deaktivierter Knopf ist keine Sperre. Ein NUL-verbundener Doppelwert
+# (CGI->Vars bei mehrfach gesendetem Feld) ist kein '1' und wird abgewiesen.
 sub optin_aktion {
     my ($dir, $aktion, $haken, $textversion) = @_;
     $aktion = '' if !defined $aktion;
@@ -269,6 +312,11 @@ sub optin_aktion {
     return 'unbekannt';
 }
 
+# Nutzdaten des Tunnel-Passworts. Das Passwort kommt aus CGI als Bytefolge
+# (die UTF-8-Bytes des Browsers, aus denen auch der Schluessel K abgeleitet
+# wird). JSON::PP->utf8 erwartet Zeichen; Bytes wuerden doppelt kodiert.
+# Deshalb erst strikt dekodieren, dann kodieren. Ungueltiges UTF-8 liefert
+# undef statt einer veraenderten Fassung des Passworts.
 sub tunnel_json {
     my ($pw) = @_;
     return undef if !defined $pw;
@@ -280,6 +328,12 @@ sub tunnel_json {
     return JSON::PP->new->utf8->canonical->encode({ typ => 'tunnel', pass => $zeichen });
 }
 
+# Das Tunnel-Passwort (Fernwartung) liegt auf dem LoxBerry selbst, im Klartext, nur fuer
+# den Eigentuemer lesbar (0600) - wie die Miniserver-Passwoerter in general.json. Nur so
+# laesst es sich jederzeit erneut in den Tresor uebertragen (neuer Tresor, Zuruecksetzen,
+# Anforderung durch den Server), ohne dass der Betreiber es neu setzen muss. Die Datei
+# liegt im Konfigurationsverzeichnis und ist damit Teil der LoxBerry-Sicherung
+# (verschluesselt). Nie in einer Meldung, nie im Zustand, nie im Log.
 sub _pw_zeichen {
     my ($pw) = @_;
     return undef if !defined $pw;
@@ -302,6 +356,10 @@ sub tunnel_pw_laden {
     return (defined $p && !ref($p) && length($p)) ? $p : undef;
 }
 
+# Legt das Tunnel-Passwort auf dem LoxBerry ab und reiht es - wenn Opt-in und Pin da sind -
+# gleich ein. Rueckgabe: 'kein_optin' (abgelegt, aber keine Uebertragung gewuenscht),
+# 'uebertragen' (im Korb), 'wartet' (abgelegt; geht raus, sobald der Server-Tresor
+# gepinnt ist), 'nicht_uebertragen' (konnte nicht abgelegt werden). Wirft nie.
 sub tunnel_einreihen {
     my ($dir, $pw) = @_;
     my $abgelegt = tunnel_pw_speichern($dir, $pw);
@@ -312,6 +370,9 @@ sub tunnel_einreihen {
     return tunnel_einreihen_gespeichert($dir, $sitekey) ? 'uebertragen' : 'wartet';
 }
 
+# Reiht das abgelegte Tunnel-Passwort ein (fm_vault.pl, jede Minute), nur bei Aenderung und
+# vorhandenem Pin - dieselbe Logik wie bei den Miniserver-Passwoertern: der Hash wird erst
+# nach der Quittung des Servers gemerkt. 1 = eingereiht, sonst 0. Wirft nie.
 sub tunnel_einreihen_gespeichert {
     my ($dir, $sitekey) = @_;
     return 0 if !defined $sitekey || !length($sitekey);
@@ -329,6 +390,11 @@ sub tunnel_einreihen_gespeichert {
     } ? 1 : 0;
 }
 
+# Der Server fordert die Passwoerter erneut an (Auftrag vault_resend). Mit $neu: der Tresor
+# wurde auf dem Server neu angelegt - der alte Pin gilt nicht mehr, der neue Schluessel wird
+# beim naechsten Kontakt uebernommen (wie nach "Tresorschluessel zuruecksetzen"). Ohne $neu:
+# nur die Merker "uebertragen" verwerfen, alles geht mit dem bestehenden Pin noch einmal.
+# 'ok' | 'kein_optin'.
 sub neu_anfordern {
     my ($dir, $neu) = @_;
     return 'kein_optin' if !optin_gueltig($dir);
@@ -355,6 +421,8 @@ sub widerruf_quittiert {
     return _korb_speichern($dir, $k);
 }
 
+# Das Versiegeln (externer Prozess) laeuft vor der Sperre; unter der Sperre
+# liegt nur das Lesen-Aendern-Schreiben des Korbs.
 sub einreihen {
     my ($dir, $key, $klartext, $hash) = @_;
     my ($st, $pin) = _laden(_pfad($dir, 'vault.json'));
@@ -376,6 +444,9 @@ sub ausstehend {
     return [ map { { entry_key => $_, key_version => $e->{$_}{version}, cipher => $e->{$_}{cipher} } } sort keys %$e ];
 }
 
+# Mit $gesendet (entry_key => Chiffretext, der tatsaechlich gesendete Stand)
+# wird ein Eintrag nur geloescht, wenn er im Korb noch derselbe ist: wurde er
+# waehrend des Requests durch einen neueren ersetzt, muss der bleiben.
 sub bestaetigt {
     my ($dir, $keys, $gesendet) = @_;
     my $lock = _sperre($dir);
@@ -385,6 +456,7 @@ sub bestaetigt {
             my $e = $k->{eintraege}{$key};
             next if ref($e) eq 'HASH' && (!defined $gesendet->{$key} || ($e->{cipher} // '') ne $gesendet->{$key});
         }
+        # Erst jetzt, nach der Quittung des Servers, gilt das Passwort als uebertragen.
         my $e = $k->{eintraege}{$key};
         $k->{hashes}{$key} = $e->{hash} if ref($e) eq 'HASH' && defined $e->{hash} && length $e->{hash};
         delete $k->{eintraege}{$key};
@@ -398,6 +470,10 @@ sub hash_geaendert {
     return (defined $alt && $alt eq $hex) ? 0 : 1;
 }
 
+# Anzeigenamen der Miniserver, wie sie in der WebUI des Servers stehen (auch
+# benutzerdefinierte). Der Server schickt sie in der Poll-Antwort (vault_namen);
+# hier landen sie in vault_namen.json und werden nur bei einer Aenderung
+# geschrieben (die Ablage ist eine SD-Karte).
 sub namen_speichern {
     my ($dir, $roh) = @_;
     return 0 if ref($roh) ne 'HASH';
@@ -417,12 +493,14 @@ sub namen_speichern {
     return 1;
 }
 
+# Hat der Server schon Anzeigenamen geschickt (auch eine leere Liste)?
 sub namen_bekannt {
     my ($dir) = @_;
     my ($st) = _laden(_pfad($dir, 'vault_namen.json'));
     return $st eq 'ok' ? 1 : 0;
 }
 
+# Der Name des Miniservers in der WebUI oder undef, wenn der Server keinen kennt.
 sub server_name {
     my ($dir, $msno) = @_;
     my ($st, $n) = _laden(_pfad($dir, 'vault_namen.json'));
@@ -431,6 +509,7 @@ sub server_name {
     return (defined $v && !ref($v) && length $v) ? $v : undef;
 }
 
+# Steht genau dieser Stand schon im Korb und wartet auf die Quittung des Servers?
 sub hash_ausstehend {
     my ($dir, $hkey, $hex) = @_;
     my $e = _korb($dir, 0)->{eintraege}{$hkey};
@@ -445,6 +524,11 @@ sub hash_merken {
     return _korb_speichern($dir, $k);
 }
 
+# LoxBerry::System liest general.json ohne utf8-Schicht: ein Umlaut kommt als
+# zwei Zeichen (die UTF-8-Bytes) an, und JSON::PP->utf8 kodierte ihn dann ein
+# zweites Mal. Hier wird, wenn alle Zeichen unter 256 liegen und die Folge
+# gueltiges UTF-8 ist, zu echten Zeichen dekodiert; sonst bleibt der Wert
+# unveraendert (ein echtes Latin-1-Zeichen ist kein gueltiges UTF-8).
 sub zeichen {
     my ($s) = @_;
     return $s if !defined $s || $s =~ /[^\x00-\xff]/;
@@ -452,6 +536,8 @@ sub zeichen {
     return defined $d ? $d : $s;
 }
 
+# Nutzdaten eines Miniserver-Eintrags. Die Notiz nennt die Miniservernummer, damit
+# der Betreiber im Tresor eindeutig erkennt, um welchen Miniserver es geht.
 sub ms_klartext {
     my ($msno, $name, $user, $pass) = @_;
     return JSON::PP->new->canonical->utf8->encode({
@@ -460,11 +546,21 @@ sub ms_klartext {
     });
 }
 
+# HMAC ueber den GANZEN Inhalt (Name, Benutzer, Passwort, Notiz) mit site.key: ein
+# blosser SHA-256 waere fuer ein kurzes Passwort erratbar, und eine Aenderung des
+# Namens in der WebUI soll den Eintrag ebenso neu uebertragen wie ein neues Passwort.
 sub ms_hash {
     my ($sitekey, $klartext) = @_;
     return Digest::SHA::hmac_sha256_hex($klartext, $sitekey);
 }
 
+# Miniserver-Passwort einreihen, aber nur bei Aenderung und vorhandenem Pin.
+# Der Hash (ms_hash) wandert mit dem Korbeintrag und wird erst gemerkt, wenn der
+# Server den Eintrag QUITTIERT hat (bestaetigt()): Nur was wirklich angekommen
+# ist, wird nicht noch einmal gesendet. Ohne Pin, bei einem Fehler oder ohne
+# Quittung kommt derselbe Wert weiter dran. $name ist der Anzeigename aus der
+# WebUI des Servers (server_name) bzw. der LoxBerry-Name, schon als Zeichenkette.
+# Wirft nie; jeder Fehler (Sperre, Verschluesseln) ergibt 0.
 sub ms_einreihen {
     my ($dir, $sitekey, $msno, $name, $user, $pass) = @_;
     return 0 if !defined $sitekey || !length($sitekey) || !defined $pass || !defined $msno;
@@ -474,14 +570,18 @@ sub ms_einreihen {
         my $hkey = "ms$msno";
         my $klar = ms_klartext($msno, $name, $user, $pass);
         my $hash = ms_hash($sitekey, $klar);
-        return 0 if !hash_geaendert($dir, $hkey, $hash);
-        return 0 if hash_ausstehend($dir, $hkey, $hash);
+        return 0 if !hash_geaendert($dir, $hkey, $hash);   # vom Server bestaetigt uebertragen
+        return 0 if hash_ausstehend($dir, $hkey, $hash);   # schon im Korb, wartet auf die Quittung
         return 0 if !einreihen($dir, $hkey, $klar, $hash);
         1;
     };
     return $ok ? 1 : 0;
 }
 
+# Ergaenzt den Poll-Rumpf: Korb nur mit gueltigem Opt-in und nur wenn er
+# nicht leer ist, Widerruf nur solange er offen ist. $eintraege = 0: der
+# Server nimmt keine Passwoerter an (Lizenz ohne 'tresor', Antwort
+# vault_eintraege 0), der Korb bleibt. Wirft nie.
 sub rumpf_erweitern {
     my ($dir, $body, $eintraege) = @_;
     eval {
@@ -495,6 +595,11 @@ sub rumpf_erweitern {
     return;
 }
 
+# Wertet die Poll-Antwort aus und liefert Ereignisse als Liste von
+# [kennung, text] (ohne Schluessel und Passwoerter). Gepinnt wird auch ohne
+# Opt-in (Spec 2026-10-21-backup-tresor): die Backups brauchen den
+# geprueften Schluessel des Tresors, das Opt-in betrifft nur die
+# Passwoerter. Wirft nie: ein Fehler im Tresor darf den Sync nie verhindern.
 sub antwort_verarbeiten {
     my ($dir, $site, $ans, $body) = @_;
     my @ev;
@@ -531,4 +636,3 @@ sub antwort_verarbeiten {
 }
 
 1;
-
