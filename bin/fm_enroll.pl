@@ -45,7 +45,6 @@ use FM::Loxlog;
 use FM::Keys;
 use FM::Cert;
 use FM::Http;
-use FM::Roots;
 
 # Standortname: auf einem echten LoxBerry liefert LoxBerry::System::lbhostname()
 # den konfigurierten Namen. Das Modul ist aber nur dort vorhanden - dieses
@@ -192,14 +191,11 @@ stirb("fm_enroll: hello antwortet mit HTTP $st") if $st != 200;
 my $hello = eval { JSON::PP->new->decode($body) };
 stirb("fm_enroll: hello liefert kein gueltiges JSON") if !$hello;
 
-my $srv_leaf = eval {
-    FM::Cert::verify_chain($hello->{chain}, expect_typ => 'srv', roots => FM::Roots::roots());
-};
-stirb("fm_enroll: die Serverkette ist ungueltig: $@") if !$srv_leaf;
-diag("Serverkette gueltig - Blatt: $srv_leaf->{sub}");
-
-my ($srv_cert, $ca_cert) = split /~/, $hello->{chain}, 2;
-my $ca_payload = FM::Cert::decode($ca_cert);
+# Vertrauensanker ist allein der Fingerabdruck der CA im Bereitstellungscode.
+# Passt er nicht, endet es hier - bevor der Token gesendet wird.
+my ($srv_cert, $ca_cert) = split /~/, ($hello->{chain} // ''), 2;
+my $ca_payload = eval { FM::Cert::decode($ca_cert) };
+stirb("fm_enroll: die Serverkette ist ungueltig: $@") if !$ca_payload;
 my $fp = b64u_encode(sha256(b64u_decode($ca_payload->{pub})));
 diag("Partner-CA aus hello: $ca_payload->{sub}, Fingerprint " . kurz($fp));
 if ($fp ne $p->{fp}) {
@@ -207,6 +203,11 @@ if ($fp ne $p->{fp}) {
       . "  erwartet: $p->{fp}\n  gefunden: $fp\n"
       . "Abbruch, ohne dass der Token gesendet wurde.");
 }
+my $srv_leaf = eval {
+    FM::Cert::verify_chain($hello->{chain}, expect_typ => 'srv', ca_fp => $p->{fp});
+};
+stirb("fm_enroll: die Serverkette ist ungueltig: $@") if !$srv_leaf;
+diag("Serverkette gueltig - Blatt: $srv_leaf->{sub}");
 sag("Server geprueft: $srv_leaf->{sub} unter $ca_payload->{sub}");
 
 # --- 3. Schluesselanforderung senden ---
@@ -234,7 +235,7 @@ stirb("fm_enroll: Server meldet Zustand '$ans->{status}'") if ($ans->{status} ||
 # --- 4. Die Antwort pruefen, bevor sie gespeichert wird ---
 my $leaf = eval {
     FM::Cert::verify_chain($ans->{chain}, expect_typ => 'site',
-                           expect_sub => $ans->{site}, roots => FM::Roots::roots());
+                           expect_sub => $ans->{site}, ca_fp => $p->{fp});
 };
 stirb("fm_enroll: das ausgestellte Zertifikat ist ungueltig: $@") if !$leaf;
 diag("Ausgestelltes Zertifikat gueltig - Standort: $ans->{site}, gueltig bis "

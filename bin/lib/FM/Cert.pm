@@ -17,6 +17,7 @@ use warnings;
 use JSON::PP;
 use FM::B64 qw(b64u_encode b64u_decode);
 use FM::Keys;
+use Digest::SHA ();
 
 my @REQUIRED = qw(v typ sub pub iss nbf exp);
 my %VALID_TYP = map { $_ => 1 } qw(ca srv site);
@@ -112,17 +113,19 @@ sub verify_one {
     return FM::Keys::verify_raw($issuer_pub32, $parts[0], $sig);
 }
 
+# Prueft eine Kette "<blatt>~<ca>". Vertrauensanker ist allein der
+# Fingerabdruck der CA aus dem Bereitstellungscode (ca_fp: base64url von
+# SHA-256 ueber den oeffentlichen CA-Schluessel). Die Signatur der CA selbst
+# wird nicht geprueft: Server bis 1.7.x tragen eine von der alten Wurzel
+# unterschriebene CA, ab dem Open-Source-Server eine selbst signierte - der
+# Fingerabdruck ersetzt beides.
 sub verify_chain {
     my ($chain, %opt) = @_;
 
     my $expect_typ = $opt{expect_typ} or die "FM::Cert: expect_typ ist Pflicht\n";
+    my $ca_fp      = $opt{ca_fp};
+    die "FM::Cert: ca_fp ist Pflicht\n" if !defined $ca_fp || $ca_fp eq '';
     my $now        = defined $opt{now} ? $opt{now} : time();
-    my $roots      = $opt{roots};
-    if (!$roots) {
-        require FM::Roots;
-        $roots = FM::Roots::roots();
-    }
-    die "FM::Cert: keine Vertrauenswurzel bekannt\n" if !%$roots;
 
     # 1. Struktur
     die "FM::Cert: leere Kette\n" if !defined $chain || $chain eq '';
@@ -143,18 +146,16 @@ sub verify_chain {
     die "FM::Cert: Blatt nennt als Aussteller '$leaf->{iss}', die CA heisst '$ca->{sub}'\n"
         if $leaf->{iss} ne $ca->{sub};
 
-    # 5. Wurzel bekannt
-    my $root_pub = $roots->{ $ca->{iss} };
-    die "FM::Cert: unbekannte Wurzel '$ca->{iss}'\n" if !$root_pub;
-
-    # 6. und 7. Signaturen - erst die CA, dann das Blatt
-    die "FM::Cert: Signatur der CA ist ungueltig\n"
-        if !verify_one($parts[1], $root_pub);
+    # 5. Die CA ist die aus dem Code
     my $ca_pub = b64u_decode($ca->{pub});
+    die "FM::Cert: Fingerabdruck der CA passt nicht\n"
+        if b64u_encode(Digest::SHA::sha256($ca_pub)) ne $ca_fp;
+
+    # 6. Signatur des Blatts
     die "FM::Cert: Signatur des Blatts ist ungueltig\n"
         if !verify_one($parts[0], $ca_pub);
 
-    # 8. Zeit - bewusst NACH den Signaturen, damit ein abgelaufenes echtes
+    # 7. Zeit - bewusst NACH der Signatur, damit ein abgelaufenes echtes
     #    Zertifikat von einem gefaelschten unterscheidbar protokolliert wird.
     for my $c ([ 'CA', $ca ], [ 'Blatt', $leaf ]) {
         my ($what, $p) = @$c;
@@ -162,7 +163,7 @@ sub verify_chain {
         die "FM::Cert: $what ist abgelaufen (exp $p->{exp} < $now)\n"          if $now > $p->{exp};
     }
 
-    # 9. Erwarteter Inhaber
+    # 8. Erwarteter Inhaber
     if (defined $opt{expect_sub}) {
         die "FM::Cert: Blatt-Inhaber '$leaf->{sub}' stimmt nicht mit erwartetem '$opt{expect_sub}' ueberein\n"
             if $leaf->{sub} ne $opt{expect_sub};
