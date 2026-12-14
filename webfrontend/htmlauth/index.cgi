@@ -245,20 +245,15 @@ sub enroll_fehlertext {
         # Hosters, siehe CLAUDE.md - "Dieser Code wurde bereits verwendet"
         # war fuer diesen Fall schlicht falsch).
         [ qr/hello antwortet mit HTTP 4\d\d/,   'ADRESSE_FALSCH' ],
-        # enroll.php antwortet mit 403 aus VIER unabhaengigen Gruenden
-        # (Api\Enroll::handle()): einer betrifft den Code selbst
-        # (enroll_denied - unbekannt, verbraucht, abgelaufen), die anderen
-        # drei die LIZENZ DES PARTNERS (pruefeLizenz(), laeuft VOR dem
-        # Einloesen des Tokens - der Code bleibt dabei unberuehrt). Ein
-        # pauschales "jeder 4xx von enroll heisst Code verbraucht" behauptete
-        # bei einer erreichten Standortgrenze etwas sachlich Falsches, obwohl
-        # der Code nachweislich unbenutzt war (Fehlersuche 2026-09-03: die
-        # Token-Zeile zeigte used_at=NULL). Die Antwort traegt den genauen
-        # Grund als JSON-Feld "error" - der wird jetzt ausgewertet statt nur
-        # der HTTP-Status.
-        [ qr/"error"\s*:\s*"standortgrenze_erreicht"/, 'STANDORTGRENZE'    ],
-        [ qr/"error"\s*:\s*"lizenz_abgelaufen"/,       'LIZENZ_ABGELAUFEN' ],
-        [ qr/"error"\s*:\s*"lizenz_unlesbar"/,         'LIZENZ_UNLESBAR'   ],
+        # enroll.php antwortet mit 403 aus mehreren Gruenden (Api\Enroll::handle()).
+        # Zugeordnet sind enroll_denied - der Code selbst (unbekannt, verbraucht,
+        # abgelaufen) - und ca_unlesbar - der Server kann seinen eigenen
+        # CA-Schluessel nicht lesen, der Code bleibt unberuehrt; die uebrigen
+        # zeigt ENROLL_UNBEKANNT mit dem Rohtext. Ausgewertet
+        # wird das JSON-Feld "error", nicht nur der HTTP-Status (Fehlersuche
+        # 2026-09-03: ein pauschales "jeder 4xx heisst Code verbraucht"
+        # behauptete etwas Falsches, obwohl der Code unbenutzt war).
+        [ qr/"error"\s*:\s*"ca_unlesbar"/,             'CA_UNLESBAR'       ],
         [ qr/"error"\s*:\s*"enroll_denied"|Server meldet Zustand/, 'CODE_VERBRAUCHT' ],
         # 599 ist KEIN Statuscode des Servers: HTTP::Tiny meldet damit seine
         # eigenen Fehler - Namensaufloesung, Zeitueberschreitung, abgewiesene

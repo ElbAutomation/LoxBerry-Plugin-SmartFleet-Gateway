@@ -580,8 +580,8 @@ sub ms_einreihen {
 
 # Ergaenzt den Poll-Rumpf: Korb nur mit gueltigem Opt-in und nur wenn er
 # nicht leer ist, Widerruf nur solange er offen ist. $eintraege = 0: der
-# Server nimmt keine Passwoerter an (Lizenz ohne 'tresor', Antwort
-# vault_eintraege 0), der Korb bleibt. Wirft nie.
+# Server nimmt keine Passwoerter an (Antwort vault_eintraege 0, etwa ein
+# aelterer Server), der Korb bleibt. Wirft nie.
 sub rumpf_erweitern {
     my ($dir, $body, $eintraege) = @_;
     eval {

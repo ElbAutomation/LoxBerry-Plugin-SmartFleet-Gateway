@@ -73,10 +73,5 @@ Ausführlich im Handbuch:
 
 ## Lizenz
 
-Quelloffen einsehbar, aber nicht frei: Der Quelltext ist veröffentlicht, damit
-nachvollziehbar ist, was auf dem eigenen LoxBerry läuft. Der Betrieb auf
-eigenen und betreuten Installationen ist unentgeltlich erlaubt; Weitergabe,
-Veränderung und die Übernahme von Quelltext sind es nicht. Einzelheiten in
+SmartFleet ist Open Source. Das Plugin steht unter der MIT-Lizenz, siehe
 [LICENSE](LICENSE).
-
-Anfragen zu abweichenden Nutzungsrechten: info@smartfleetmanager.de

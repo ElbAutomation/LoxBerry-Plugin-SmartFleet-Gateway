@@ -175,8 +175,8 @@ if (!defined $state->{sfx1_ok} || ($state->{sfx1_at} // 0) < $now - 6 * 3600) {
     $state->{sfx1_at} = $now;
 }
 $body{backup_siegel} = 1 if $state->{sfx1_ok};
-# Tresor: Korb nur mit gueltigem Opt-in, Widerruf solange er offen ist; ohne
-# Lizenzfunktion 'tresor' (vault_eintraege 0 im letzten Poll) keine Eintraege.
+# Tresor: Korb nur mit gueltigem Opt-in, Widerruf solange er offen ist; nimmt
+# der Server keine Passwoerter an (vault_eintraege 0 im letzten Poll), keine Eintraege.
 FM::Vault::rumpf_erweitern($dir, \%body, $state->{vault_eintraege} // 1);
 # ->utf8 ist Pflicht: ohne sie liefert encode() eine Perl-Zeichenkette statt
 # Bytes, und FM::Http::post_json() schickt sie unveraendert ueber die
@@ -266,8 +266,8 @@ eval {
     1;
 };
 
-# Charts: fehlt das Feld, bleibt die Auswahl unveraendert (aelterer Server,
-# keine Lizenz); eine leere Liste bedeutet "nichts aufzeichnen".
+# Charts: fehlt das Feld, bleibt die Auswahl unveraendert (aelterer Server);
+# eine leere Liste bedeutet "nichts aufzeichnen".
 if (ref($ans->{charts_auswahl}) eq 'ARRAY') {
     eval { FM::Chart::auswahl_speichern($dir, $ans->{charts_auswahl}); 1 }
         or say_v('Charts: Auswahl nicht gespeichert');
