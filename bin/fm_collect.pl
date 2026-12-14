@@ -246,15 +246,8 @@ my $devtree_every = ($tcfg->{devicetree_every} && $tcfg->{devicetree_every} >= 1
 my %miniservers = $get_miniservers->();
 # Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung).
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
-
-# Nur lokal angebundene Miniserver werden an den Server gemeldet - siehe
-# FM::Miniserver::ist_lokal() fuer den Grund (Lizenzgrenze umgeht sonst
-# beliebig viele per Cloud DNS angebundene fremde Miniserver).
-for my $msno (keys %miniservers) {
-    next if FM::Miniserver::ist_lokal($miniservers{$msno});
-    say_v("Miniserver $msno: per Cloud DNS angebunden - wird nicht gemeldet");
-    delete $miniservers{$msno};
-}
+# Auch Miniserver hinter Loxone Cloud DNS: get_miniservers() hat ihre
+# aktuelle Adresse schon aufgeloest.
 
 my @ms_records;
 

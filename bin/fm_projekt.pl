@@ -120,12 +120,8 @@ if (!$ok_lb) {
 my %miniservers = LoxBerry::System::get_miniservers();
 # Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung).
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
-for my $msno (keys %miniservers) {
-    next if FM::Miniserver::ist_lokal($miniservers{$msno});
-    delete $miniservers{$msno};
-}
 if (!%miniservers) {
-    say_v('Kein lokal angebundener Miniserver konfiguriert.');
+    say_v('Kein Miniserver konfiguriert.');
     exit 0;
 }
 

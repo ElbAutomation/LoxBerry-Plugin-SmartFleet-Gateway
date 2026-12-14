@@ -51,14 +51,8 @@ sub base_url {
 # ueber Loxone Cloud DNS erreicht wird (general.json, Feld UseCloudDNS unter
 # Miniserver.<n>).
 #
-# WARUM DAS UEBERHAUPT GEPRUEFT WIRD: Die Lizenz begrenzt Standorte
-# (max_standorte, server/lib/Api/Enroll.php), nicht Miniserver je Standort -
-# es gibt dafuer keinen Zaehler. Ohne diese Pruefung koennte ein Kunde EINEN
-# LoxBerry zentral aufstellen und darauf beliebig viele fremde, per Cloud DNS
-# erreichbare Miniserver eintragen - jeder davon liefe unter demselben
-# einzigen lizenzierten Standort mit. Nur lokal angebundene Miniserver
-# (dasselbe Netz wie der LoxBerry) werden deshalb an den Server gemeldet -
-# weder Telemetrie/Inventar (fm_collect.pl) noch Backup (fm_backup.pl).
+# Nur noch fuer die Anzeige in der Plugin-Oberflaeche (anzeige_adresse()):
+# Miniserver hinter Cloud DNS werden uebertragen wie lokale.
 #
 # Dieselbe Wahrheitspruefung wie LoxBerry::System::is_enabled() (Core,
 # System.pm) - absichtlich hier NACHGEBAUT statt importiert: LoxBerry::System
@@ -75,6 +69,20 @@ sub ist_lokal {
     return 1 if !defined $v || $v eq '';
     $v =~ s/^\s+|\s+$//g;
     return $WAHR{lc $v} ? 0 : 1;
+}
+
+# Adresszeile der Miniserver-Liste: die Adresse aus der LoxBerry-
+# Konfiguration, bei Cloud DNS statt der wechselnden oeffentlichen IP der
+# Text $cloud_text und die Seriennummer (CloudURL), sofern eingetragen.
+sub anzeige_adresse {
+    my ($ms, $cloud_text) = @_;
+    if (!ist_lokal($ms)) {
+        my $snr = defined $ms->{CloudURL} ? $ms->{CloudURL} : '';
+        $snr =~ s/^\s+|\s+$//g;
+        # Mittelpunkt als UTF-8-Bytes: index.cgi arbeitet mit Byte-Strings.
+        return $snr ne '' ? $cloud_text . " \xc2\xb7 " . $snr : $cloud_text;
+    }
+    return defined $ms->{IPAddress} ? $ms->{IPAddress} : '';
 }
 
 # Miniserver, die dieses Geraet uebertraegt: alle aus general.json ausser den

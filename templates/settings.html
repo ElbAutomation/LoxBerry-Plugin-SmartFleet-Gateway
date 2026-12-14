@@ -456,8 +456,8 @@
 <!-- Miniserver-Auswahl (Spec 2026-10-06-mehrere-geraete, Variante A):
      ein Schalter je Miniserver aus der LoxBerry-Konfiguration. Gespeichert
      wird, was AUS ist - ein spaeter angelegter Miniserver ist automatisch
-     dabei. Ueber Cloud DNS angebundene sind gesperrt: sie werden nie
-     uebertragen. -->
+     dabei. Miniserver hinter Loxone Cloud DNS gehoeren dazu; ihre Adresszeile
+     nennt statt der wechselnden IP die Seriennummer. -->
 <div class="lb-section-title" id="miniserver"><TMPL_VAR FM.MINISERVER_TITEL></div>
 
 <TMPL_IF NAME="MELDUNG_MINISERVER_DA">
@@ -482,11 +482,11 @@
       <span style="color: var(--lb-text-secondary); min-width: 2em; font-variant-numeric: tabular-nums;"><TMPL_VAR MS_NR></span>
       <span style="flex: 1 1 12em; min-width: 0;">
         <strong><TMPL_VAR MS_NAME ESCAPE=HTML></strong>
-        <span style="display: block; font-size: var(--lb-font-sm); color: var(--lb-text-secondary); overflow-wrap: anywhere;"><TMPL_IF NAME="MS_CLOUD"><TMPL_VAR FM.MINISERVER_CLOUD><TMPL_ELSE><TMPL_VAR MS_ADRESSE ESCAPE=HTML></TMPL_IF></span>
+        <span style="display: block; font-size: var(--lb-font-sm); color: var(--lb-text-secondary); overflow-wrap: anywhere;"><TMPL_VAR MS_ADRESSE ESCAPE=HTML></span>
       </span>
       <label class="lb-toggle" for="fm-ms-<TMPL_VAR MS_NR>">
         <input type="checkbox" id="fm-ms-<TMPL_VAR MS_NR>" name="ms_an" value="<TMPL_VAR MS_NR>"
-               <TMPL_IF NAME="MS_AN">checked</TMPL_IF> <TMPL_IF NAME="MS_CLOUD">disabled</TMPL_IF>>
+               <TMPL_IF NAME="MS_AN">checked</TMPL_IF>>
         <span class="lb-toggle-slider"></span>
       </label>
     </div>

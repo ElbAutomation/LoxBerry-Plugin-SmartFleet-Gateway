@@ -675,18 +675,17 @@ if ($aktion eq 'messwerte') {
 #
 # Gespeichert wird, was WEGGELASSEN wird: alle Miniserver aus general.json,
 # deren Schalter aus ist. Ein spaeter neu angelegter Miniserver ist damit
-# automatisch dabei. Ueber Cloud DNS angebundene zaehlen nicht - sie werden
-# ohnehin nie uebertragen (FM::Miniserver::ist_lokal()).
+# automatisch dabei. Miniserver hinter Loxone Cloud DNS gehoeren dazu.
 # ---------------------------------------------------------------------------
 if ($aktion eq 'miniserver_auswahl') {
     my %alle = LoxBerry::System::get_miniservers();
     # Mehrere gleichnamige Felder liefert CGI->Vars mit \0 verbunden.
     my %an = map { ($_ => 1) } grep { $_ ne '' } split(/\0/, defined $POST->{ms_an} ? $POST->{ms_an} : '');
-    my @lokal = grep { FM::Miniserver::ist_lokal($alle{$_}) } sort { $a <=> $b } keys %alle;
-    my @weg = grep { !$an{$_} } @lokal;
+    my @alle = sort { $a <=> $b } keys %alle;
+    my @weg = grep { !$an{$_} } @alle;
     $stg->{ms_weglassen} = [ map { $_ + 0 } @weg ];
     eval { FM::Settings::save($configdir, $stg); 1 }
-        ? melde(1, sprintf($L{'FM.MELDUNG_MS_AUSWAHL_OK'}, scalar(@lokal) - scalar(@weg), scalar(@lokal)), $ort)
+        ? melde(1, sprintf($L{'FM.MELDUNG_MS_AUSWAHL_OK'}, scalar(@alle) - scalar(@weg), scalar(@alle)), $ort)
         : melde(0, $L{'FM.MELDUNG_SPEICHERN_FEHLER'}, $ort);
 }
 
@@ -1141,13 +1140,11 @@ if ($freigegeben) {
     my @ms_liste;
     for my $k (sort { $a <=> $b } keys %alle) {
         my $m = $alle{$k};
-        my $lokal = FM::Miniserver::ist_lokal($m);
         push @ms_liste, {
             MS_NR      => $k,
             MS_NAME    => defined $m->{Name} ? $m->{Name} : '',
-            MS_ADRESSE => defined $m->{IPAddress} ? $m->{IPAddress} : '',
-            MS_AN      => ($lokal && !$weg{"$k"}) ? 1 : 0,
-            MS_CLOUD   => $lokal ? 0 : 1,
+            MS_ADRESSE => FM::Miniserver::anzeige_adresse($m, $L{'FM.MINISERVER_CLOUD'}),
+            MS_AN      => $weg{"$k"} ? 0 : 1,
         };
     }
     $out->param(MS_LISTE => \@ms_liste, MS_LEER => (@ms_liste ? 0 : 1));

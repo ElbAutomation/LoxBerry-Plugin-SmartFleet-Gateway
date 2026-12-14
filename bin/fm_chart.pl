@@ -66,10 +66,6 @@ if (!$ok_lb) {
 my %miniservers = LoxBerry::System::get_miniservers();
 # Nur die Miniserver, die dieses Geraet uebertraegt (Plugin-Einstellung).
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
-for my $msno (keys %miniservers) {
-    next if FM::Miniserver::ist_lokal($miniservers{$msno});
-    delete $miniservers{$msno};
-}
 my $state = FM::State::load($rt);
 $state->{chart} = {} if ref($state->{chart}) ne 'HASH';
 my $now = time();

@@ -76,15 +76,8 @@ my %miniservers = LoxBerry::System::get_miniservers();
 # die Passwoerter weggelassener versiegelt das Gateway, das sie uebertraegt.
 %miniservers = FM::Miniserver::auswahl(\%miniservers, FM::Settings::get($dir, 'ms_weglassen', {}));
 
-# Nur lokal angebundene Miniserver, wie bei Telemetrie und Backup - siehe
-# FM::Miniserver::ist_lokal() fuer den Grund (Lizenzgrenze). ist_lokal()
-# liefert 1 fuer lokal: ueberspringen wird also, was NICHT lokal ist.
 for my $msno (sort { $a <=> $b } keys %miniservers) {
     my $ms = $miniservers{$msno};
-    if (!FM::Miniserver::ist_lokal($ms)) {
-        say_v("Miniserver $msno: per Cloud DNS angebunden - wird nicht eingereiht");
-        next;
-    }
     my $pw = FM::Miniserver::backup_passwort($ms);
     next if !defined $pw;
     my ($user) = split(/:/, ($ms->{Credentials_RAW} // ''), 2);
