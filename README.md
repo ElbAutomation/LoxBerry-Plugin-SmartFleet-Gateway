@@ -1,5 +1,7 @@
 # LoxBerry SmartFleet Gateway
 
+Mehr zu SmartFleet: https://smartfleetmanager.de · Handbuch: https://smartfleetmanager.de/docs/
+
 LoxBerry-Plugin, das eine Loxone-Installation an einen
 [SmartFleet](https://smartfleetmanager.de)-Server anbindet. Es läuft beim
 Kunden auf dem LoxBerry und erledigt dort die Arbeit vor Ort: Kennzahlen der
