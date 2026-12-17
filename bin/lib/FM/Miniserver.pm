@@ -23,6 +23,7 @@ package FM::Miniserver;
 use strict;
 use warnings;
 use HTTP::Tiny;
+use Time::HiRes ();
 use MIME::Base64 qw(encode_base64);
 use JSON::PP;
 
@@ -224,6 +225,35 @@ sub parse_value {
     return undef;
 }
 
+# Eine Antwort des Miniservers als Logzeile (Debug): Status, Dauer, bei
+# Erfolg der Inhalt. Die Dauer gehoert dazu, weil die Application Firewall vor
+# dem HTTP 429 erst bremst (bis 1,9 s je Antwort) - ohne sie sieht man im Log
+# nicht, dass die IP schon vor dem Lauf vorbelastet war. Lange Antworten
+# (fslist von /stats, LoxAPP3.json: mehrere hundert KB) werden gekuerzt, das
+# Log liegt auf einer RAM-Disk. $kurz (optional) ersetzt den Inhalt.
+use constant LOG_MAX => 4096;
+sub antwort_zeile {
+    my ($r, $sekunden, $kurz) = @_;
+    my $st = $r->{status} // 0;
+    my $z  = sprintf('<- %s, %d ms', $st, ($sekunden || 0) * 1000);
+    my $c  = defined $r->{content} ? $r->{content} : '';
+    if ($r->{success}) {
+        return "$z ($kurz)" if defined $kurz;
+        return $z if $c eq '';
+        my $n = length $c;
+        return "$z\n" . ($n > LOG_MAX ? substr($c, 0, LOG_MAX) . "\n... (gekuerzt, $n Byte)" : $c);
+    }
+    if ($st == 599) {          # HTTP::Tiny selbst: keine Antwort, Grund im Inhalt
+        $c =~ s/\s+/ /g;
+        $c =~ s/\A | \z//g;
+        return "$z, keine Antwort: " . substr($c, 0, 200);
+    }
+    my $ra = ref($r->{headers}) eq 'HASH' ? $r->{headers}{'retry-after'} : undef;
+    return $z . ', Retry-After ' . (defined $ra ? "$ra s" : 'fehlt') . ' (Application Firewall des Miniservers)' if $st == 429;
+    return "$z (zaehlt bei der Application Firewall des Miniservers)" if $st == 404;
+    return $z;
+}
+
 # Fuehrender Unterstrich absichtlich weggelassen: eine spaetere Aufgabe ruft
 # diese Funktion von aussen auf. Ein "_get", das trotzdem oeffentlich benutzt
 # wird, waere eine Luege ueber die Schnittstelle.
@@ -241,8 +271,9 @@ sub get {
         $headers{Authorization} = "Basic $b";
     }
     $sagen->("-> GET $base$path" . ($headers{Authorization} ? ' (Basic-Auth)' : ''));
+    my $t0 = Time::HiRes::time();
     my $r = _ua()->get($base . $path, { headers => \%headers });
-    $sagen->('<- ' . $r->{status} . ($r->{success} && defined $r->{content} ? "\n$r->{content}" : ''));
+    $sagen->(antwort_zeile($r, Time::HiRes::time() - $t0));
     # Der Statuscode ist ein dritter Rueckgabewert: die meisten Aufrufer
     # lesen nur (ok, body), collect() braucht ihn, um "der Miniserver kennt
     # den Endpunkt nicht" (404) von "gerade nicht erreichbar" (599, 5xx) zu

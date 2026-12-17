@@ -42,9 +42,26 @@ my $cfg = FM::Config::load($dir);
 exit 0 if !$cfg->{site} || !$cfg->{server};
 my $keyfile = FM::Config::keyfile($dir);
 
+# Das Log entsteht erst, wenn es etwas abzufragen gibt (log_oeffnen unten) -
+# wie in fm_collect.pl: der Minutentakt ruft das Skript 1440-mal am Tag.
 my $log;
-sub say_v  { print "$_[0]\n" if $verbose; FM::Loxlog::inf($log, $_[0]) if $log; }
-sub say_deb { print "$_[0]\n" if $verbose; FM::Loxlog::deb($log, $_[0]) if $log; }
+sub log_oeffnen { return if $log; $log = FM::Loxlog::start('chart', 'Werteabfrage'); }
+sub say_v    { print "$_[0]\n" if $verbose; FM::Loxlog::inf($log, $_[0]); }
+sub say_warn { print "$_[0]\n" if $verbose; FM::Loxlog::warn($log, $_[0]); }
+sub say_deb  { print "$_[0]\n" if $verbose; FM::Loxlog::deb($log, $_[0]); }
+
+# Ein Baustein, mit der rohen Kommunikation im Debug. Eine 404 steht schon ab
+# Stufe Warnung mit der UUID im Log: der Baustein ist nicht mehr im Programm,
+# und jede 404 zaehlt bei der Application Firewall des Miniservers gegen die
+# IP dieses LoxBerry (FM::Firewall).
+sub baustein_holen {
+    my ($msno, $ms, $u) = @_;
+    my ($ok, $body, $status) = FM::Miniserver::get(FM::Miniserver::base_url($ms), $ms->{Credentials_RAW},
+        "/jdev/sps/io/$u/all", sub { say_deb("Miniserver $msno: $_[0]") });
+    say_warn("Miniserver $msno: Baustein $u: HTTP 404 - nicht (mehr) im Programm des Miniservers")
+        if !$ok && ($status // 0) == 404;
+    return ($ok, $body, $status);
+}
 
 my $lock = FM::State::lock($rt, 'chart');
 if (!$lock) {
@@ -79,6 +96,7 @@ my $anf = FM::Chart::anforderungen_laden($rt);
 my $pruef_roh = FM::Element::pruefung_roh($rt);
 my $pruef = FM::Element::pruefung_laden($rt);
 exit 0 if !@$anf && !$erfassen && !@$pruef;
+log_oeffnen();
 
 my %anf_je_ms;
 push @{ $anf_je_ms{ $_->{msno} } }, $_ for @$anf;
@@ -89,12 +107,7 @@ for my $msno (sort { $a <=> $b } keys %anf_je_ms) {
         push @antworten, map { { msno => $msno + 0, b => $_->{b}, o => $_->{o}, v => undef } } @{ $anf_je_ms{$msno} };
         next;
     }
-    my $base = FM::Miniserver::base_url($ms);
-    my $cred = $ms->{Credentials_RAW};
-    my $abruf = sub {
-        my ($u) = @_;
-        return FM::Miniserver::get($base, $cred, "/jdev/sps/io/$u/all");
-    };
+    my $abruf = sub { return baustein_holen($msno, $ms, $_[0]) };
     my ($cr, $rest) = FM::Chart::anforderungen_lesen($anf_je_ms{$msno}, $abruf, deadline => $lauf_deadline);
     # Die Einheit nur weiterreichen, wenn eine da ist - sonst schnitte diese
     # Abbildung sie wieder ab, die anforderungen_lesen gerade gelesen hat.
@@ -115,7 +128,7 @@ if (@$pruef) {
     my $abruf_e = sub {
         my ($msno, $u) = @_;
         my $ms = $miniservers{$msno} or return (0, undef);
-        return FM::Miniserver::get(FM::Miniserver::base_url($ms), $ms->{Credentials_RAW}, "/jdev/sps/io/$u/all");
+        return baustein_holen($msno, $ms, $u);
     };
     my ($ep, $ep_rest) = FM::Element::abrufen($pruef, $abruf_e, deadline => $lauf_deadline);
     while (@$ep) {
@@ -129,14 +142,9 @@ my @werte;
 my $lesbar = 1;
 for my $msno (sort { $a <=> $b } keys %miniservers) {
     my $ms   = $miniservers{$msno};
-    my $base = FM::Miniserver::base_url($ms);
-    my $cred = $ms->{Credentials_RAW};
     my $cs   = ($state->{chart}{$msno} ||= {});
     delete @$cs{qw(katalog_version katalog_retry_at version_next)};
-    my $abruf = sub {
-        my ($u) = @_;
-        return FM::Miniserver::get($base, $cred, "/jdev/sps/io/$u/all");
-    };
+    my $abruf = sub { return baustein_holen($msno, $ms, $_[0]) };
 
     next if !$erfassen || ref($gruppen->{$msno}) ne 'ARRAY' || !@{ $gruppen->{$msno} };
     my ($w, $fehlt, $voll, $next) = FM::Chart::werte_lesen($gruppen->{$msno}, $abruf,
@@ -167,4 +175,5 @@ for my $k (qw(chart chart_next)) {
     else                     { delete $frisch->{$k}; }
 }
 FM::State::save($rt, $frisch);
+FM::Loxlog::ende($log);
 exit 0;

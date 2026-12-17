@@ -14,7 +14,9 @@ use warnings;
 use MIME::Base64 qw(encode_base64);
 use FM::Meldung;
 use HTTP::Tiny;
+use Time::HiRes ();
 use FM::Backup::Catalog;
+use FM::Miniserver;
 
 use constant MAX_TIEFE => 8;
 
@@ -42,10 +44,11 @@ sub _get {
     $h{Authorization} = 'Basic ' . encode_base64($cred, '')
         if defined $cred && $cred ne '';
     $sagen->('-> GET ' . $base . $pfad . ($h{Authorization} ? ' (Basic-Auth)' : ''));
+    my $t0 = Time::HiRes::time();
     my $r = _ua()->get($base . $pfad, { headers => \%h });
-    $sagen->('<- ' . $r->{status} . ($r->{success} && defined $r->{content} ? "\n$r->{content}" : ''));
-    return (0, undef) if !$r->{success};
-    return (1, $r->{content});
+    $sagen->(FM::Miniserver::antwort_zeile($r, Time::HiRes::time() - $t0));
+    return (0, undef, $r->{status}, $r->{headers}{'retry-after'}) if !$r->{success};
+    return (1, $r->{content}, $r->{status});
 }
 
 sub parse_list {
@@ -85,8 +88,13 @@ sub parse_list {
 # Ueberspringen "reparieren" moechte: nicht tun. Ein Backup, dem
 # unbemerkt Dateien fehlen, faellt erst beim Wiederherstellen auf - also
 # genau dann, wenn es zu spaet ist.
+#
+# $fw (optional, FM::Firewall): sperrt die Application Firewall des
+# Miniservers diese IP (HTTP 429), wird gewartet und derselbe Ordner erneut
+# abgefragt. Reicht das nicht, endet der Rundlauf: 429 gilt fuer die ganze IP,
+# jede weitere Anfrage bekaeme dieselbe Antwort.
 sub walk {
-    my ($base, $cred, $dirs, $grenze, $sagen) = @_;
+    my ($base, $cred, $dirs, $grenze, $sagen, $fw) = @_;
     $grenze = 512 * 1024 * 1024 if !$grenze || $grenze < 1;
     # Optional: ruft $sagen->($text) fuer jedes besuchte Verzeichnis auf -
     # der Aufrufer entscheidet, ob/wie das geloggt wird (fm_backup.pl nutzt
@@ -106,7 +114,15 @@ sub walk {
         return if $voll_abbruch;
 
         $sagen->("Verzeichnis $pfad");
-        my ($ok, $body) = _get($base, $cred, "/dev/fslist$pfad", $sagen);
+        my ($ok, $body, $status, $retry);
+        do {
+            ($ok, $body, $status, $retry) = _get($base, $cred, "/dev/fslist$pfad", $sagen);
+        } while (!$ok && ($status // 0) == 429 && $fw && $fw->warten($retry));
+        if (!$ok && ($status // 0) == 429) {
+            push @fehler, FM::Meldung->new('grund_firewall');
+            $voll_abbruch = 1;
+            return;
+        }
         if (!$ok) {
             # Ein einzelnes nicht auflistbares Verzeichnis merken und
             # WEITERMACHEN. Frueher brach hier der ganze Rundlauf ab, mit der
@@ -121,7 +137,9 @@ sub walk {
             # Der Abbruch hat sich sofort geraecht: /dev/fsget/sys/tokens.xml
             # antwortet mit 403, und auf jeder Anlage waere JEDES Backup
             # gescheitert.
-            push @fehler, FM::Meldung->new('grund_auflisten', $pfad);
+            push @fehler, $status && $status != 599
+                ? FM::Meldung->new('fw_auflisten_http', $pfad, $status)
+                : FM::Meldung->new('grund_auflisten', $pfad);
             return;
         }
 
@@ -160,7 +178,20 @@ sub walk {
 # gehoeren explizit NICHT ins Log (Nutzerwunsch 2026-09-07: "keine binary
 # daten"). fm_backup.pl meldet Groesse/Erfolg je Datei bereits selbst
 # (siehe dortige Schleife) - hier geht es nur um die rohe HTTP-Ebene.
+#
+# $fw (optional, FM::Firewall): wie bei walk(). Endet die Sperre nicht
+# rechtzeitig, kommt der Status 429 zurueck - der Aufrufer bricht den Lauf ab.
 sub get_to_file {
+    my ($base, $cred, $pfad, $ziel, $sagen, $fw) = @_;
+    while (1) {
+        my ($ok, $bytes, $status, $retry) = _hole_datei($base, $cred, $pfad, $ziel, $sagen);
+        return (1, $bytes) if $ok;
+        next if ($status // 0) == 429 && $fw && $fw->warten($retry);
+        return (0, 0, $status);
+    }
+}
+
+sub _hole_datei {
     my ($base, $cred, $pfad, $ziel, $sagen) = @_;
     $sagen ||= sub { };
     my %h;
@@ -170,6 +201,7 @@ sub get_to_file {
     $sagen->('-> GET ' . $base . '/dev/fsget' . $pfad . ($h{Authorization} ? ' (Basic-Auth)' : ''));
     open my $fh, '>:raw', $ziel or return (0, 0);
     my $bytes = 0;
+    my $t0 = Time::HiRes::time();
     my $r = _ua()->request('GET', $base . '/dev/fsget' . $pfad, {
         headers   => \%h,
         data_callback => sub {
@@ -179,13 +211,13 @@ sub get_to_file {
         },
     });
     close $fh;
-    $sagen->("<- $r->{status} ($bytes Byte, nicht protokolliert)");
+    $sagen->(FM::Miniserver::antwort_zeile($r, Time::HiRes::time() - $t0, "$bytes Byte, nicht protokolliert"));
 
     if (!$r->{success}) {
         unlink $ziel;
         # Dritter Wert: HTTP-Status fuer die Meldung (FM::Backup::Fehlliste);
         # 599 ist HTTP::Tinys eigener Code fuer keine Antwort.
-        return (0, 0, $r->{status} // 0);
+        return (0, 0, $r->{status} // 0, $r->{headers}{'retry-after'});
     }
     return (1, $bytes);
 }

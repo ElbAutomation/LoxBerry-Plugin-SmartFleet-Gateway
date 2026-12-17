@@ -46,6 +46,7 @@ use FM::Miniserver;
 use FM::Backup::Catalog;
 use FM::Backup::Fetch;
 use FM::Backup::Fehlliste;
+use FM::Firewall;
 use FM::Backup::Pack;
 use FM::Backup::Strom;
 use FM::Backup::Strom7z;
@@ -431,8 +432,19 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
     log_oeffnen();
     say_v("Miniserver $msno: Auflisten");
     my $dirs = FM::Backup::Catalog::scope_dirs($scope);
-    my ($dateien, $fehler) = FM::Backup::Fetch::walk($base, $cred, $dirs, undef,
-        sub { say_deb("Miniserver $msno: $_[0]") });
+    my $roh_ms = sub { say_deb("Miniserver $msno: $_[0]") };
+    # Application Firewall des Miniservers: HTTP 429 abwarten. Nach dem Warten
+    # steht ihr Stand im Log - daran sieht man, ob 404-Antworten aus einem
+    # anderen Programm dieses LoxBerry die Sperre ausgeloest haben.
+    my $fw = FM::Firewall->new(
+        melden => sub { say_warn("Miniserver $msno: $_[0]") },
+        danach => sub {
+            my ($ok, $body) = FM::Miniserver::get($base, $cred, '/jdev/sys/firewall', $roh_ms);
+            my $t = $ok ? FM::Firewall::stand_text($body, FM::Firewall::eigene_ip($base)) : undef;
+            say_v("Miniserver $msno: " . ($t // 'Stand der Application Firewall nicht lesbar'));
+        });
+    my $t0 = Time::HiRes::time();
+    my ($dateien, $fehler) = FM::Backup::Fetch::walk($base, $cred, $dirs, undef, $roh_ms, $fw);
 
     if (@$fehler) {
         FM::Events::add($rt, 'error', 'backup', FM::Meldung->new('ms', $msno, $fehler->[0]), msno => 0);
@@ -440,7 +452,7 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
         $fehler_gesamt++;
         next;
     }
-    say_v("Miniserver $msno: " . scalar(@$dateien) . ' Dateien');
+    say_v(sprintf('Miniserver %s: %d Dateien aufgelistet in %.1f s', $msno, scalar(@$dateien), Time::HiRes::time() - $t0));
 
     if ($dry) {
         say_v("Miniserver $msno: Trockenlauf - nichts uebertragen");
@@ -481,7 +493,11 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
         { name => substr($d->{path}, 1), size => $d->{size}, datum => $d->{datum}, weg => 1,
           holen => sub {
               my ($got, $bytes, $status) = FM::Backup::Fetch::get_to_file($base, $cred, $d->{path}, $ziel,
-                  sub { say_deb("Miniserver $msno: $_[0]") });
+                  $roh_ms, $fw);
+              # 429 trotz Wartens: abbrechen statt jede weitere Datei einzeln
+              # als "nicht gesichert" zu verbuchen. Strom::senden macht aus der
+              # Meldung den Grund des Fehlschlags.
+              die FM::Meldung->new('grund_firewall') if !$got && ($status // 0) == 429;
               return (undef, $status) if !$got;
               say_deb("Miniserver $msno: $d->{path} ($bytes Byte)");
               return $ziel;
@@ -490,7 +506,7 @@ for my $msno (sort { $a <=> $b } keys %miniservers) {
     my $r = FM::Backup::Strom::senden(%strom_basis,
         msno => $msno, scope => FM::Backup::Strom::scope_string($scope),
         loxname => $loxname, passwort => $pw, dateien => \@liste,
-        sagen => sub { say_deb("Miniserver $msno: $_[0]") });
+        sagen => $roh_ms);
     melden(FM::Meldung->new('wer_ms', $msno), $r);
 }
 
