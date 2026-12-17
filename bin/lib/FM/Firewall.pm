@@ -89,10 +89,12 @@ sub stand_text {
     return 'Application Firewall (Modus ' . $modus . '): kein Eintrag fuer ' . ($ip // 'unbekannte IP') if !$e;
     my $z = sub { my ($v) = @_; return defined $v && !ref $v ? $v : '?' };
     my $sig = ref($e->{signals}) eq 'HASH' ? $e->{signals} : {};
+    # Alle Zaehler, nicht nur notFound (404): auch falsche Anmeldungen
+    # (loginFailed) und anderes geben Punkte.
+    my $liste = join ', ', map { "$_ $sig->{$_}" } grep { !ref $sig->{$_} && $sig->{$_} } sort keys %$sig;
     return 'Application Firewall (Modus ' . $modus . "): $ip hat " . $z->($e->{score}) . ' Punkte'
          . ' (Bremse ab ' . $z->($e->{delayFrom}) . ', HTTP 429 ab ' . $z->($e->{tooManyFrom}) . '), '
-         . 'bisher ' . $z->($sig->{notFound}) . ' Antworten mit 404 an diese IP'
-         . ' - aus allen Programmen dieses LoxBerry';
+         . 'gezaehlt an dieser IP, aus allen Programmen dieses LoxBerry: ' . ($liste || 'nichts');
 }
 
 1;
